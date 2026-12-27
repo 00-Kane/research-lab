@@ -6,6 +6,7 @@ import math
 from pathlib import PureWindowsPath
 import re
 import unicodedata
+from datetime import date
 from decimal import Decimal, localcontext
 
 MAX_FILE = 1024 * 1024
@@ -20,7 +21,13 @@ ACTIONS = {"adopt": "Принято", "reject": "Отклонено", "defer": "
 REVIEWS = {"support": "Поддерживаю", "challenge": "Возражаю", "unsure": "Сомневаюсь"}
 OBS = {"ok": "Есть сравнение", "failed": "Сбой", "incomplete": "Неполные данные",
        "incomparable": "Несопоставимо"}
+FINDINGS = {
+    "observation": "Наблюдение", "decision": "Решение", "open": "Вопрос",
+    "positive": "Есть улучшение", "negative": "Отрицательный результат",
+    "uncertain": "Вывод открыт", "failed": "Сбой без измерения",
+}
 SCHEMA = {
+    "finding": ("id date title outcome fact meaning limits next ref", "method visibility tags"),
     # Обязательные поля, затем необязательные. Строки проверяются по умолчанию.
     "project": ("goal", ""),
     "lesson": ("id plans claim scope caveat revisit", "supersedes tags"),
@@ -132,6 +139,18 @@ def shape(r):
         string(value, key)
         if key in ("id", "plan", "idea", "retest_of", "replicate_of", "supersedes"):
             identifier(value)
+    if kind == "finding":
+        require(r["outcome"] in FINDINGS, "Неизвестный исход записи")
+        require(r.get("visibility", "local") in ("project", "local"), "visibility — project или local")
+        require(date.fromisoformat(r["date"]).isoformat() == r["date"], "Укажите дату YYYY-MM-DD")
+        if "method" in r:
+            identifier(r["method"])
+        if r.get("visibility") == "project":
+            raw = "\n".join(str(v) for v in r.values())
+            require(not re.search(r"(?i)(?:\b[a-z]:[\\/]|(?:^|\s)/(?:home|users)/|[\w.+-]+@[\w.-]+\.\w+|"
+                                  r"-----BEGIN .*PRIVATE KEY|(?:token|password|secret|api[_-]?key)\s*[:=]|"
+                                  r"\b(?:ghp_|sk-proj-)\S+)", raw),
+                    f"Проверьте запись {r['id']} на локальные пути и частные данные. Для закрытой записи уберите visibility.")
     if "file" in r:
         file_bytes(r["file"])
     for key in ("tags", "sources", "plans", "groups"):
@@ -220,6 +239,11 @@ def check_new_entry(project, r):
                 "Сбой не опровергает гипотезу. Выберите defer и устраните причину сбоя.")
     if r["kind"] != "plan" or any(k in r for k in ("replicate_of", "retest_of", "difference")):
         return
+    if r.get("method"):
+        for item in reversed(project["findings"].values()):
+            if item.get("method") == r["method"] and item["outcome"] in ("negative", "failed"):
+                raise Invalid(f"Перед повтором изучите show {item['id']}. "
+                              "Опишите, что изменилось, в difference.")
     # Даже при новой формулировке обычно сохраняются набор и параметры измерения.
     for key, trial in reversed(project["plans"].items()):
         if trial["state"] != "concluded":
@@ -441,15 +465,15 @@ def apply(projects, project, actor, r, seq):
     kind = shape(r)
     if kind == "project":
         require(project not in projects, f"Проект {project} уже есть")
-        projects[project] = {"goal": r["goal"], "owner": actor, "sources": {}, "ideas": {}, "plans": {}, "lessons": {}, "origins": {}}
+        projects[project] = {"goal": r["goal"], "owner": actor, "findings": {}, "sources": {}, "ideas": {}, "plans": {}, "lessons": {}, "origins": {}}
         return
     require(project in projects, f"Нет проекта {project}. Начните с команды new")
     p = projects[project]
-    if kind in ("source", "idea", "plan", "lesson"):
+    if kind in ("source", "idea", "plan", "lesson", "finding"):
         key = r["id"]
         require(key not in p["origins"], f"ID {key} уже занят в {project}")
-        if kind == "source":
-            p["sources"][key] = r
+        if kind in ("source", "finding"):
+            p[kind + "s"][key] = r
         elif kind == "lesson":
             for ref in r["plans"]:
                 require(get_trial(p, ref)["state"] == "concluded", "Сводка требует действующих завершённых опытов")

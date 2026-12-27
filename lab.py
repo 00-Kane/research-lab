@@ -190,9 +190,9 @@ def read(args, lab):
         return {"sha256": digest(content)}, f"Извлечено · {args.path.resolve()}"
     if cmd == "status":
         ps = [lab.choose(args.project)] if args.project else lab.projects
-        rows = {k: {"goal": lab.projects[k]["goal"], **counts(lab.projects[k])} for k in ps}
+        rows = {k: {"goal": lab.projects[k]["goal"], "findings": len(lab.projects[k]["findings"]), **counts(lab.projects[k])} for k in ps}
         return rows, "\n".join(f"{k} · {d['goal']} · открыто {d['open']}, улучшений {d['positive']}, "
-                               f"без улучшения {d['negative']}, неопределённых {d['uncertain']}, снято {d['closed']}"
+                               f"без улучшения {d['negative']}, неопределённых {d['uncertain']}, снято {d['closed']}, записей истории {d['findings']}"
                                for k, d in rows.items())
     if cmd == "find":
         projects = lab.projects if args.all else [lab.choose(args.project)]

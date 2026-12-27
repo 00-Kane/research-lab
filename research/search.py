@@ -40,7 +40,7 @@ def detail(lab, project, key):
     elif kind == "idea":
         result["sources"] = [source_record(lab.projects, project, ref) for ref in item["sources"]]
         result["plans"] = [k for k, t in p["plans"].items() if t["plan"]["idea"] == key]
-    else:
+    elif kind == "source":
         result["uses"] = [f"{pr}/{k}" for pr, data in lab.projects.items() for k, idea in data["ideas"].items()
                           if f"{project}/{key}" in idea["sources"] or (project == pr and key in idea["sources"])]
     result["history"] = [e for e in lab.history if e["project"] == project and
@@ -85,7 +85,9 @@ def find(lab, projects, query, limit=15):
         for key, origin in p["origins"].items():
             kind = origin["kind"]
             item = p[kind + "s"][key]
-            if kind == "source":
+            if kind == "finding":
+                label = item["title"]
+            elif kind == "source":
                 label = item["observation"]
             elif kind == "lesson":
                 label = item["claim"]
@@ -106,10 +108,10 @@ def find(lab, projects, query, limit=15):
                 matches.append({"project": pid, "id": key, "kind": kind, "label": label,
                                 "terms": found, "expanded": not literal,
                                 "decision": effective(item) if kind == "plan" else None,
-                                "state": lesson_state(p, item) if kind == "lesson" else item.get("state"),
+                                "state": lesson_state(p, item) if kind == "lesson" else item.get("state", item.get("outcome")),
                                 "verdict": item.get("verdict") if active else None,
-                                "lesson": (item.get("conclusion", {}).get("facts") if active else item["change"]["reason"]),
-                                "revisit": item.get("conclusion", item).get("revisit") if active else None,
+                                "lesson": (item.get("conclusion", {}).get("facts", item.get("meaning")) if active else item["change"]["reason"]),
+                                "revisit": item.get("conclusion", item).get("revisit", item.get("next")) if active else None,
                                 "score": literal * 10 + len(hits(label, q))})
     return sorted(matches, key=lambda m: -m["score"])[:limit]
 

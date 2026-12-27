@@ -18,7 +18,7 @@ h1{font:normal clamp(2.1rem,5vw,3.8rem)/1.15 Georgia,serif;margin:34px 0 16px;ma
 h2{font-size:1.4rem;margin:32px 0 12px}
 h3{font-size:1.32rem;line-height:1.28;margin:16px 0 4px}
 p{margin:.65em 0}
-.metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
 input,button{color:inherit;font:inherit;border:1px solid #cbd6ce;background:#fff;border-radius:10px;
 padding:10px 14px;text-align:left}
 button,summary{cursor:pointer}
@@ -46,13 +46,13 @@ footer{font-size:.88rem;margin-bottom:24px}
 <header>
 <nav><b>RESEARCH LAB / $project</b><span>Запись №$number · $at UTC</span></nav>
 <h1>$goal</h1>
-<p>Снимок журнала. Числа вверху учитывают завершённые выводы отдельно от текущей работы. Решение о применении указано в карточке.</p>
+<p>Выберите категорию или найдите запись по названию, методу или источнику. Раскройте карточку для проверки фактов и ограничений.</p>
 </header>
 <main>
 <div class="metrics">$kpis</div>
-<div class="top"><input type="search" id="q" aria-label="Поиск в опытах" placeholder="Найти опыт, вывод или причину"><button id="all">Все опыты</button><span id="count" aria-live="polite"></span></div>
+<div class="top"><input type="search" id="q" aria-label="Поиск в опытах" placeholder="Найти опыт, запись или причину"><button id="all">Все записи</button><span id="count" aria-live="polite"></span></div>
 <section class="grid">$panels</section>
-<p id="empty" hidden>Подходящих опытов нет. Сбросьте фильтр или добавьте план в журнал.</p>
+<p id="empty" hidden>Подходящих записей нет. Сбросьте фильтр или добавьте план в журнал.</p>
 <h2>Накопленные знания</h2>
 <section class="library">$lessons</section>
 <h2>Идеи и границы применимости</h2>

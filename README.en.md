@@ -1,0 +1,97 @@
+# Research Lab
+
+English · [Русский](README.md) · [MIT](LICENSE)
+
+**Give the next AI session a record of what failed, why it failed, and what would justify trying again.** Research Lab keeps a searchable experiment journal in the Git repository where the work happens. Codex, Claude Code and DeepSeek Harness (DSH) can pick up the same investigation.
+
+Imagine a search engine that treats the Russian letters *е* and *ё* as interchangeable. It finds more documents in a pilot. On harder examples, it confuses *все* (“everyone”) with *всё* (“everything”). When a later session suggests “normalizing spelling,” the journal helps the assistant recover both results before running another test.
+
+[Sample report](docs/example.html) · [Skill](distribution/research-lab/SKILL.md) · [Protocol](docs/protocol.md) · [Test notes](docs/checks.md)
+
+## Install
+
+Use Python 3.11 or newer with SQLite and Git. No package installation, API key or server is required for the journal. The installer and examples below use `python`. Substitute `python3` if needed. The CLI, generated reports, bundled skill and detailed reference documents are primarily in Russian.
+
+```sh
+git clone https://github.com/00-Kane/research-lab.git
+cd research-lab
+python install.py --dry-run
+python install.py
+```
+
+Start a new session in **your own project**. Try asking “Compare both search methods on the same examples. Check what we already tried and keep the counterexamples.” In a later session ask “What failed last time, and what would have to change to justify a retry?”
+
+The assistant follows an instruction to use the skill for agreed plans, comparisons and significant findings. Ordinary discussion and routine checks with no new evidence are skipped. There is no background process monitoring your commands. The assistant may miss a trigger.
+
+### What the installer changes
+
+By default it connects all three clients in their standard user directories. Choose specific clients with `python install.py --clients codex claude` or `python install.py --clients dsh`.
+
+| Client | Instructions under your home directory | Linked skill |
+|---|---|---|
+| Codex | `.codex/AGENTS.md` | `.agents/skills/research-lab` |
+| Claude Code | `.claude/CLAUDE.md` | `.claude/skills/research-lab` |
+| DSH | `.dsh/AGENTS.md` | `.agents/skills/research-lab` |
+
+Each file gets a marked block. The links point to one [skill directory](distribution/research-lab) in this checkout. Keep the checkout in place. The installer uses Windows PowerShell to create NTFS junctions on Windows and symlinks on other platforms. Testing was on Windows. For nonstandard client paths, use the [manual instructions](docs/setup.md) as a reference.
+
+- Backups of existing nonempty instructions go to `~/.research-lab/install-backups/`. Keep these private.
+- Running the installer again leaves matching rules in place. Conflicting links or manually edited rules require review.
+- Before moving the checkout, run `python install.py --uninstall`. Use `--dry-run` to preview or `--clients` to select clients. Uninstalling leaves project journals intact.
+
+## Try it without an assistant
+
+Open `docs/example.html` locally or run `python demo.py --open`. The demo uses synthetic examples in its own folder. It compares correct matches out of six labelled pairs.
+
+| Check | Baseline | Candidate | Interpretation |
+|---|---:|---:|---|
+| Simple examples | 2/6 | 6/6 | A promising pilot |
+| Ambiguous words | 5/6 | 2/6 | The broad rule creates false matches |
+| Dictionary-based rule on a different set | 3/6 | 6/6 | Both the method and the data changed. The cause is still uncertain. |
+
+To start a journal inside an existing project, replace `/path/to/project` with its Git root. Run these commands from the Research Lab checkout.
+
+```sh
+python project.py "/path/to/project" init search "Improve search without new false matches"
+python project.py "/path/to/project" brief
+python project.py "/path/to/project" find "normalization"
+python project.py "/path/to/project" verify
+python project.py "/path/to/project" report
+```
+
+On subsequent visits, or for a clone that already contains a portable journal, use `init` without an ID or goal. Use `show ID` for details. To record a finding, follow the [JSON example in the skill](distribution/research-lab/SKILL.md). Check a batch with `-a alex add notes.json --dry-run`, repeat without `--dry-run` to save it, then run `sync`, `verify` and `report` separately.
+
+For a standalone journal, `Lab.cmd` on Windows or `python lab.py --help` provides a separate workflow. Its default database is `.lab/lab.sqlite` under the working directory. Use `project.py` for the per-repository workflow described above.
+
+## How the journal helps
+
+- **A renamed attempt.** Keep a stable `method` across titles. A matching past failure can prompt a review. The journal also checks previous plans for matching data and at least two of the baseline, conditions and metric. Search for synonyms and inspect the earlier evidence. Changing every identifier and description can defeat the checks.
+- **A changing dataset.** Declare inputs with `--input` when attaching a measurement script. The runner uses the saved inputs. Only run trusted scripts. They execute with your permissions.
+- **Mixed results.** Require gains across multiple groups. Missing results and crashes stay distinct from measured regressions.
+- **Disagreement.** An independent repeat can use `replicate_of`. Conflicting results flag the dispute and block acceptance until it is resolved.
+
+## Design influences
+
+| Project | Idea we used | How it appears here |
+|---|---|---|
+| [Agent-Native Research Artifact](https://github.com/ARA-Labs/Agent-Native-Research-Artifact) | Connect claims to evidence and falsifiers | Trace a conclusion back to a trial and its counterexamples |
+| [Arbor](https://github.com/RUC-NLPIR/Arbor) | Keep related attempts and resume from a checkpoint | Find a rejected approach, its parent and the next open question |
+| [autoresearch](https://github.com/karpathy/autoresearch) | Fix an evaluation and budget before changing the candidate | Compare paired results, distinguish crashes and support qualitative criteria |
+
+Research Lab combines these ideas to help a person decide whether another experiment is worth running. We reviewed [specific source snapshots](docs/sources.md). We did not run a competitive benchmark against those projects.
+
+## Preliminary results
+
+- An internal blind comparison of **two in-house prototypes** covered 13 scenarios. A scored 97.5/100, B scored 95/100. A became the base for its handling of conflicting replications. B contributed ideas for input snapshots, multiple evaluation groups and handling crashes. The combined release was not scored on that scale. One AI evaluator from the same model family assessed both prototypes.
+- In `python compare.py`, the journal rejected six predefined invalid operations. A plain TSV file without validation accepted all six. Manual and scripted verdicts agreed on three valid numerical experiments.
+- One project imported 33 historical records from 19 documents. Reopening added no duplicates. A reworded plan using the same previously unsuccessful method required an explanation. The original project data stays outside this repository.
+
+Run `python -X utf8 -m unittest discover -v` to reproduce the automated checks. We have not measured long-term time savings, duplicate detection recall or decision quality.
+
+## Data and privacy
+
+Each project keeps a separate `.research/` directory. Review the files before committing. The portable files are `.gitignore`, `README.md` and `knowledge.json`. Only findings explicitly marked `"visibility":"project"` enter the summary. The full SQLite journal, attachments and HTML stay local by default. Back these up separately if you need the complete history.
+
+`sync` updates local files without committing or pushing them. The journal itself works offline. Your AI client may send context to its provider. Follow your project's data handling rules.
+
+[MIT License](LICENSE) · [Implementation notes](docs/design.md) · [Evidence and limitations](docs/checks.md)
