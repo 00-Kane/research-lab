@@ -1,0 +1,20 @@
+{
+  "kind": "plan",
+  "id": "p1",
+  "idea": "fold",
+  "baseline": "Сравнение после casefold",
+  "candidate": "Заменять ё во всех ключах",
+  "dataset": "pairs-v1",
+  "conditions": "По три пары в каждой группе",
+  "procedure": "Сравнить обе функции на каждой паре, проверить перечни ошибок",
+  "budget": "6 пар, до 10 секунд",
+  "metric": "Число верных сравнений в группе",
+  "direction": "max",
+  "threshold": 1,
+  "split": "pilot",
+  "method": "fold-yo",
+  "groups": [
+    "common",
+    "ambiguous"
+  ]
+}

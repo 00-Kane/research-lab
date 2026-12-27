@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import stat
 
-from .model import MAX_FILE, canonical, digest, lesson_state, require, words, source_record
+from .model import MAX_FILE, canonical, digest, effective, lesson_state, require, words, source_record
 
 TEXT_EXT = {".md", ".txt", ".py", ".rs", ".go", ".java", ".js", ".ts", ".tsx", ".jsx",
             ".css", ".html", ".c", ".cpp", ".h", ".hpp", ".cs", ".sql", ".rb", ".swift", ".kt",
@@ -48,6 +48,23 @@ def detail(lab, project, key):
     return visible(result)
 
 
+# Лексические подсказки из второго прототипа. Сначала ранжируем точные слова.
+FAMILIES = [
+    set(row.split()) for row in (
+        "восстановление откат checkpoint restore recovery rollback resume",
+        "дубли дубликаты дедупликация dedup deduplicate unique distinct",
+        "кэш кеш cache memoize memoization reuse",
+        "ранжирование сортировка rank ranking rerank сортировать",
+        "поиск индекс lookup index search",
+        "проверка проверять контроль validate verify audit",
+    )
+]
+
+
+def alternatives(query):
+    return set().union(*(family for family in FAMILIES if query & family)) - query
+
+
 def terms(query):
     result = set(words(query))
     require(result, "Введите слова для поиска")
@@ -61,6 +78,7 @@ def hits(text, query):
 
 def find(lab, projects, query, limit=15):
     q = terms(query)
+    extra = alternatives(q)
     matches = []
     for pid in projects:
         p = lab.projects[pid]
@@ -80,14 +98,19 @@ def find(lab, projects, query, limit=15):
             if kind == "plan":
                 linked = canonical(p["ideas"][item["plan"]["idea"]])
             found = hits(text + linked, q)
+            literal = len(found)
+            if not found and extra:
+                found = hits(text + linked, extra)
             if found:
                 active = item.get("state") not in ("withdrawn", "cancelled")
                 matches.append({"project": pid, "id": key, "kind": kind, "label": label,
-                                "terms": found, "state": lesson_state(p, item) if kind == "lesson" else item.get("state"),
+                                "terms": found, "expanded": not literal,
+                                "decision": effective(item) if kind == "plan" else None,
+                                "state": lesson_state(p, item) if kind == "lesson" else item.get("state"),
                                 "verdict": item.get("verdict") if active else None,
                                 "lesson": (item.get("conclusion", {}).get("facts") if active else item["change"]["reason"]),
                                 "revisit": item.get("conclusion", item).get("revisit") if active else None,
-                                "score": len(found) * 10 + len(hits(label, q))})
+                                "score": literal * 10 + len(hits(label, q))})
     return sorted(matches, key=lambda m: -m["score"])[:limit]
 
 
@@ -128,6 +151,7 @@ def scan(root, query, limit=15):
             not getattr(root.stat(follow_symlinks=False), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
             "Укажите обычную локальную папку")
     q = terms(query)
+    extra = alternatives(q)
     results, skipped, scanned = [], 0, 0
     for folder, dirs, files in os.walk(root, followlinks=False):
         base = Path(folder)
@@ -150,10 +174,13 @@ def scan(root, query, limit=15):
             best = None
             for n, line in enumerate(text.splitlines(), 1):
                 found = hits(line, q)
-                if found and (best is None or len(found) > len(best["terms"])):
+                literal = len(found)
+                if not found and extra:
+                    found = hits(line, extra)
+                if found and (best is None or literal > best["literal"]):
                     best = {"path": path.relative_to(root).as_posix(), "line": n,
-                            "text": excerpt(line, found), "terms": found}
+                            "text": excerpt(line, found), "terms": found, "literal": literal}
             if best:
                 results.append({**best, "sha256": digest(data)})
     return {"scanned": scanned, "skipped": skipped, "matching": len(results),
-            "hits": sorted(results, key=lambda row: -len(row["terms"]))[:limit]}
+            "hits": sorted(results, key=lambda row: -row["literal"])[:limit]}

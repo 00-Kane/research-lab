@@ -35,6 +35,24 @@ class Workflow(unittest.TestCase):
         self.add(observe(name, candidate=candidate), actor)
         self.add({**example("conclusion"), "plan": name}, actor)
 
+    def test_group_rules(self):
+        plan = self.plan(groups=["a", "b"], direction="min")["plan"]
+        for values, expected in [((8, 7), "positive"), ((10, 8), "uncertain"), ((11, 10), "negative")]:
+            obs = observe(baseline={"a": 10, "b": 10}, candidate=dict(zip(plan["groups"], values)))
+            validate_observation(plan, obs)
+            self.assertEqual(expected, score(plan, obs)["verdict"])
+        for invalid in ({"a": 8}, {"a": 8, "b": True}, {"a": 8, "z": 7}, 8):
+            with self.assertRaises(Invalid):
+                validate_observation(plan, observe(baseline={"a": 10, "b": 10}, candidate=invalid))
+
+    def test_input_filenames(self):
+        from research.model import attachment, check_inputs
+        for name in ("../data", "c:logs", "CON", "runner.py", "log.", "a/b"):
+            with self.assertRaises(Invalid):
+                check_inputs([attachment(name, b"test")])
+        with self.assertRaises(Invalid):
+            check_inputs([attachment("x", b"test"), attachment("X", b"test")])
+
     def test_links_cross_project_are_explicit(self):
         self.add({"kind": "project", "goal": "Тест"}, project="y")
         with self.assertRaises(Invalid):

@@ -40,6 +40,9 @@ def comparison(t):
         return "Измерения впереди"
     if obs["status"] != "ok":
         return OBS[obs["status"]]
+    if "gains" in t:
+        return " · ".join(f"{g}: {obs['baseline'][g]} → {obs['candidate'][g]} (Δ {d})"
+                          for g, d in t["gains"].items())
     numbers = f"{obs['baseline']} → {obs['candidate']}"
     if r["direction"] == "qualitative":
         return f"{numbers} · оценка исполнителя"
@@ -50,7 +53,8 @@ def rule(plan):
     if plan["direction"] == "qualitative":
         return plan["metric"] + " · качественная рубрика"
     direction = "больше" if plan["direction"] == "max" else "меньше"
-    return f"{plan['metric']} · {direction} лучше, выигрыш от {plan['threshold']}"
+    scope = " в каждой группе" if "groups" in plan else ""
+    return f"{plan['metric']} · {direction} лучше, выигрыш от {plan['threshold']}{scope}"
 
 
 def next_step(t, p):
@@ -102,8 +106,10 @@ def brief(lab, project, limit=5, db=None):
     groups = [
         ("Продолжить", [t for t in trials if t["state"] in ("observed", "running", "claimed", "planned")]),
         ("Есть возражения", [t for t in trials if t["state"] == "concluded" and disputed(t)]),
+        ("Сбой без измерения", [t for t in trials if t["state"] == "concluded" and
+                                  t["observation"]["status"] == "failed" and not disputed(t)]),
         ("Не повторять без изменения условий", [t for t in trials if t["state"] == "concluded" and
-                                                t["verdict"] != "positive" and not disputed(t)]),
+                                                t["verdict"] != "positive" and t["observation"]["status"] != "failed" and not disputed(t)]),
         ("Получен выигрыш", [t for t in trials if t["state"] == "concluded" and
                               t["verdict"] == "positive" and not disputed(t)]),
         ("Снято с рассмотрения", [t for t in trials if t["state"] in ("withdrawn", "cancelled")]),
@@ -182,6 +188,8 @@ def panel(t, p):
     main += f'<p><b>{h(state_label)}.</b> {h(next_step(t, p))}</p>'
     body = rows([("Идея", a["id"] + " · " + a["hypothesis"]), ("Основания", ", ".join(a["sources"])),
                  ("Опровержение", a["falsifier"]), ("База", r["baseline"]), ("Данные", r["dataset"]),
+                 ("Метод", r.get("method")), ("Отличие", r.get("difference")),
+                 ("Снимок входов", ", ".join(f["name"] for f in r.get("inputs", []))),
                  ("Условия", r["conditions"]), ("Проверка", r["procedure"]), ("Критерий", rule(r)),
                  ("Бюджет", r["budget"]), ("Повтор", r.get("retest_of")), ("Репликация", r.get("replicate_of")),
                  ("Изменения", r.get("reason")), ("Скрипт SHA-256", r.get("runner_sha256"))])

@@ -98,3 +98,60 @@ class CommandLine(LocalTest):
             with patch("builtins.input", return_value="а"):
                 self.assertTrue(owner.choose())
             self.assertEqual(1, len(list(self.path.glob("backup-*.json"))))
+
+    def test_frozen_inputs_and_multiple_groups(self):
+        self.project()
+        self.cli("add", "-", stdin=json.dumps([example("source"), example("idea")]))
+        data = self.path / "pairs.json"
+        original = '{"baseline":{"a":23,"b":24},"candidate":{"a":23,"b":25},"evidence":"two groups"}'
+        data.write_text(original, encoding="utf-8")
+        script = self.path / "measure.py"
+        script.write_text('print(open("pairs.json", encoding="utf8").read())', encoding="utf-8")
+        plan = dict(example("plan"), groups=["a", "b"], threshold=1)
+        saved = self.cli("add", "-", "--runner", str(script), "--input", str(data), stdin=json.dumps(plan))
+        data.write_text(original.replace('"a":23,"b":25', '"a":24,"b":25'), encoding="utf-8")
+        self.cli("claim", "p1")
+        result = self.cli("run", "p1", str(script))
+        self.assertEqual("uncertain", result["verdict"])
+        self.assertEqual({"a": "0", "b": "1"}, self.cli("show", "p1")["item"]["gains"])
+        self.cli("export", str(self.path / "backup.json"))
+        restored = self.path / "copy.sqlite"
+        self.cli("restore", str(self.path / "backup.json"), db=restored)
+        output = self.path / "original.json"
+        self.cli("extract", str(saved["records"][0]["seq"]), str(output), "--input", data.name, db=restored)
+        self.assertEqual(original, output.read_text("utf8"))
+
+    def test_reworded_rejection_requires_review(self):
+        self.project()
+        plan = dict(example("plan"), method="boost", candidate="Бустинг на числах и кодах")
+        self.cli("add", "-", stdin=json.dumps([example("source"), example("idea"), plan]))
+        self.cli("claim", "p1")
+        obs = dict(kind="observe", plan="p1", status="ok", baseline=105, candidate=91, evidence="200")
+        self.cli("add", "-", stdin=json.dumps([obs, example("conclusion")]))
+        self.cli("add", "-", stdin=json.dumps(dict(example("idea"), id="new", hypothesis="Улучшим поиск",
+                                                    mechanism="Ансамбль деревьев")))
+        changed = dict(example("plan"), id="p2", idea="new", candidate="Градиентные деревья",
+                       procedure="Проверить первую тройку заново")
+        error = self.cli("add", "-", stdin=json.dumps(changed), expected=2)
+        self.assertIn("Возможный повтор p1", error["error"])
+        self.cli("add", "-", stdin=json.dumps(dict(changed, method="boost", dataset="v2")), expected=2)
+        self.cli("add", "-", stdin=json.dumps(dict(changed, method="boost", dataset="v2",
+                                                    retest_of="p1", reason="Новый каталог")))
+        other = dict(changed, id="p3", idea="other", candidate="Без обучения",
+                     difference="Только буквальное совпадение без деревьев")
+        self.cli("add", "-", stdin=json.dumps([dict(example("idea"), id="other"), other]))
+
+    def test_crash_cannot_be_rejected(self):
+        self.project()
+        self.cli("add", "-", stdin=json.dumps([example("source"), example("idea"), example("plan")]))
+        self.cli("claim", "p1")
+        crash = dict(kind="observe", plan="p1", status="failed", evidence="exit 7")
+        self.cli("add", "-", stdin=json.dumps([crash, example("conclusion")]))
+        self.cli("decide", "p1", "reject", "Сбой", expected=2)
+        self.cli("decide", "p1", "defer", "Починить измеритель")
+        self.assertIn("Сбой без измерения", self.cli("brief")["brief"])
+
+    def test_scan_cross_language(self):
+        (self.path / "save.py").write_text("def checkpoint(): pass", encoding="utf8")
+        result = self.cli("scan", str(self.path), "восстановление")
+        self.assertIn("checkpoint", result["hits"][0]["terms"])

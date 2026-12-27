@@ -1,11 +1,30 @@
 """Явный локальный запуск закреплённого скрипта. Не является песочницей."""
 from pathlib import Path
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 import subprocess
 import sys
 
 from .journal import open_lab
-from .model import (Invalid, attachment, canonical, digest, fields, get_trial,
+from .model import (Invalid, attachment, canonical, digest, fields, file_bytes, get_trial,
                     require, strict_json, shape, validate_observation)
+
+
+@contextmanager
+def work_copy(script, data, plan):
+    if "inputs" not in plan:
+        yield script, plan
+        return
+    with TemporaryDirectory(prefix="research-lab-") as temp:
+        root = Path(temp)
+        target = root / "runner.py"
+        target.write_bytes(data)
+        manifest = []
+        for item in plan["inputs"]:
+            with (root / item["name"]).open("xb") as out:
+                out.write(file_bytes(item))
+            manifest.append({"name": item["name"], "sha256": item["sha256"]})
+        yield target, {**plan, "inputs": manifest}
 
 
 def run_local(path, project, actor, key, script, timeout):
@@ -25,16 +44,17 @@ def run_local(path, project, actor, key, script, timeout):
     run = {"sha256": sha, "stdout": "", "stderr": "", "returncode": None, "timeout": False}
     record = {"kind": "observe", "plan": key, "status": "failed", "run": run}
     try:
-        result = subprocess.run(
-            [sys.executable, "-I", "-B", "-X", "utf8", str(script)],
-            cwd=script.parent, timeout=timeout, capture_output=True, check=False,
-            input=canonical(plan).encode("utf-8"),
-        )
+        with work_copy(script, data, plan) as (target, request):
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-X", "utf8", str(target)],
+                cwd=target.parent, timeout=timeout, capture_output=True, check=False,
+                input=canonical(request).encode("utf-8"),
+            )
+            require(digest(target.read_bytes()) == sha, "Скрипт изменился во время запуска")
         run.update(returncode=result.returncode, stdout=result.stdout[:64000].decode("utf-8", "replace"),
                    stderr=result.stderr[:64000].decode("utf-8", "replace"))
         require(result.returncode == 0, f"Скрипт завершён с кодом {result.returncode}")
         require(len(result.stdout) <= 64000, "Слишком длинный stdout")
-        require(digest(script.read_bytes()) == sha, "Скрипт изменился во время запуска")
         payload = strict_json(result.stdout.decode("utf-8"))
         fields(payload, "baseline candidate evidence")
         obs = {**record, **payload, "status": "ok"}

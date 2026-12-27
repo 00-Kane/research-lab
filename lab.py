@@ -35,6 +35,7 @@ def parser():
     add.add_argument("--attach", type=Path, help="сохранить локальный файл с source или observe")
     add.add_argument("--runner", type=Path, help="закрепить версию скрипта в plan")
     add.add_argument("--dry-run", action="store_true", help="проверить без записи")
+    add.add_argument("--input", type=Path, action="append", help="сохранить входной файл для --runner, можно повторить")
     for cmd, label in (("claim", "взять план"), ("release", "освободить план"), ("takeover", "перехватить с объяснением"),
                        ("cancel", "отменить свободный или свой план"), ("withdraw", "отозвать вывод или измерение"),
                        ("review", "проверить вывод другого исполнителя"), ("decide", "записать решение владельца"),
@@ -73,6 +74,7 @@ def parser():
         p = sub.add_parser(cmd, help=label)
         if cmd == "extract":
             p.add_argument("seq", type=int)
+            p.add_argument("--input", help="извлечь именованный файл из события plan")
         p.add_argument("path", type=Path)
     return ap
 
@@ -91,17 +93,23 @@ def records(args):
     require(0 < len(rows) <= 500, "Нужна одна запись или список из 1–500 записей")
     for r in rows:
         require(isinstance(r, dict) and r.get("kind") not in ("project", "start") and
-                not ({"file", "run"} & r.keys()), "Вход add не допускает project, start, file или run")
+                not ({"file", "run", "inputs"} & r.keys()), "Вход add не допускает project, start, file, inputs или run")
     if args.attach:
         require(len(rows) == 1 and rows[0].get("kind") in ("source", "observe"), "Вложение только для одного source или observe")
         require(args.attach.stat().st_size <= MAX_FILE, "Размер вложения превышает 1 МиБ")
         rows[0]["file"] = attachment(args.attach.name, args.attach.read_bytes())
+    if args.input:
+        require(args.runner and len(args.input) <= 16, "Для --input нужен --runner, до 16 файлов")
+        require(all(f.is_file() and f.stat().st_size <= MAX_FILE for f in args.input),
+                "Входной файл отсутствует или больше 1 МиБ")
     if args.runner:
         require(len(rows) == 1 and rows[0].get("kind") == "plan" and "runner_sha256" not in rows[0],
                 "--runner только для одного plan без runner_sha256")
         require(args.runner.suffix == ".py" and 0 < args.runner.stat().st_size <= MAX_FILE,
                 "Укажите скрипт .py размером до 1 МиБ")
         rows[0]["runner_sha256"] = digest(args.runner.read_bytes())
+        if args.input:
+            rows[0]["inputs"] = [attachment(f.name, f.read_bytes()) for f in args.input]
     return rows
 
 
@@ -169,7 +177,11 @@ def read(args, lab):
         event = lab.history[args.seq - 1]
         require(args.project in (None, event["project"]), "Событие другого проекта")
         r = event["record"]
-        if "run" in r:
+        if args.input:
+            item = next((i for i in r.get("inputs", []) if i["name"] == args.input), None)
+            require(item, "Нет такого входного файла в указанной записи плана")
+            content = file_bytes(item)
+        elif "run" in r:
             content = json.dumps(r["run"], ensure_ascii=False, indent=2).encode("utf-8")
         else:
             require("file" in r or "script" in r, "В этом событии нет файла")
@@ -188,6 +200,11 @@ def read(args, lab):
         lines = [f"{m['project']}/{m['id']} · {m['kind']} · {m['label']} · "
                  f"{m['state'] or ''} {m['verdict'] or ''} {m['lesson'] or ''} {m['revisit'] or ''}".rstrip()
                  for m in matches]
+        for i, match in enumerate(matches):
+            if match["decision"] == "disputed":
+                lines[i] = "Есть возражения · " + lines[i]
+            if match["expanded"]:
+                lines[i] += " · близкий термин"
         return matches, "\n".join(lines) or "Совпадений нет"
     project = lab.choose(args.project)
     if cmd == "brief":
@@ -218,7 +235,7 @@ def dispatch(args):
     if cmd == "schema":
         mandatory, optional = SCHEMA[args.kind]
         return {"kind": args.kind, "required": mandatory.split(),
-                "optional": [k for k in optional.split() if k not in ("file", "run")]}, None
+                "optional": [k for k in optional.split() if k not in ("file", "run", "inputs")]}, None
     if cmd == "restore":
         data = strict_json(args.path.read_text(encoding="utf-8-sig"))
         restore(args.db, data)

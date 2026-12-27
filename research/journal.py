@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from .model import Invalid, apply, canonical, digest, fields, require, strict_json, string
+from .model import Invalid, apply, canonical, check_new_entry, digest, fields, require, shape, strict_json, string
 
 FORMAT = "research-lab/1"
 ZERO = "0" * 64
@@ -55,6 +55,10 @@ class Journal:
         self.conn.execute("UPDATE head SET size=?, hash=?", (body["seq"], checksum))
 
     def add(self, project, actor, record):
+        if (project in self.projects and isinstance(record, dict)
+                and record.get("kind") in ("plan", "decide")):
+            shape(record)
+            check_new_entry(self.projects[project], record)
         body = {"seq": len(self.history) + 1, "prev": self.top, "project": project, "actor": actor,
                 "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "record": record}
         self._insert(body, seal(body))

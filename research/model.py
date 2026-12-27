@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import math
+from pathlib import PureWindowsPath
 import re
 import unicodedata
 from decimal import Decimal, localcontext
@@ -26,7 +27,7 @@ SCHEMA = {
     "source": ("id ref version location domain observation why", "tags file"),
     "idea": ("id sources mechanism transfer risk hypothesis falsifier", "tags"),
     "plan": ("id idea baseline candidate dataset conditions procedure budget metric direction split",
-             "threshold runner_sha256 retest_of replicate_of reason"),
+             "threshold runner_sha256 retest_of replicate_of reason groups inputs method difference"),
     "claim": ("plan", ""),
     "release": ("plan reason", ""),
     "takeover": ("plan reason", ""),
@@ -39,7 +40,7 @@ SCHEMA = {
     "decide": ("plan action reason", ""),
     "withdraw": ("plan reason", ""),
 }
-OBJECTS = {"file", "run", "threshold", "timeout", "script", "sources", "plans", "tags"}
+OBJECTS = {"groups", "inputs", "file", "run", "threshold", "timeout", "script", "sources", "plans", "tags"}
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -133,7 +134,7 @@ def shape(r):
             identifier(value)
     if "file" in r:
         file_bytes(r["file"])
-    for key in ("tags", "sources", "plans"):
+    for key in ("tags", "sources", "plans", "groups"):
         if key in r:
             items = r[key]
             require(isinstance(items, list) and 1 <= len(items) <= 100, f"{key} — нужен список")
@@ -141,6 +142,19 @@ def shape(r):
                 string(item, key)
             require(len(set(items)) == len(items), f"Повтор элемента {key}")
     return kind
+
+
+def check_inputs(inputs):
+    require(isinstance(inputs, list) and 1 <= len(inputs) <= 16, "Укажите от 1 до 16 входных файлов")
+    seen = {"runner.py"}
+    for item in inputs:
+        file_bytes(item)
+        name = item["name"]
+        require(name == name.strip(" .") and not re.search(r'[/\\:*?"<>|\x00-\x1f]', name)
+                and not PureWindowsPath(name).is_reserved() and len(name) <= 120,
+                "Нужны простые имена файлов без пути и служебных символов Windows")
+        require(clean(name) not in seen, f"Повтор имени файла или зарезервированное имя {name}")
+        seen.add(clean(name))
 
 
 def validate_observation(plan, obs):
@@ -158,7 +172,14 @@ def validate_observation(plan, obs):
     else:
         require("judgment" not in measures, "Численный итог рассчитывается по плану")
         for key in measures:
-            check_number(obs[key], key)
+            if "groups" in plan:
+                values = obs[key]
+                require(isinstance(values, dict) and set(values) == set(plan["groups"]),
+                        f"{key} — нужны ровно группы из плана: {', '.join(plan['groups'])}")
+                for name, value in values.items():
+                    check_number(value, name)
+            else:
+                check_number(obs[key], key)
 
 
 def score(plan, obs):
@@ -169,17 +190,52 @@ def score(plan, obs):
         return {"verdict": obs["judgment"]}
     with localcontext() as ctx:
         ctx.prec = 450
-        delta = Decimal(str(obs["candidate"])) - Decimal(str(obs["baseline"]))
-        if plan["direction"] == "min":
-            delta = -delta
-        verdict = ("positive" if delta >= Decimal(str(plan["threshold"])) else
-                   "negative" if delta <= 0 else "uncertain")
-        return {"gain": str(delta), "verdict": verdict}
+        def gain(a, b):
+            delta = Decimal(str(b)) - Decimal(str(a))
+            return -delta if plan["direction"] == "min" else delta
+
+        a, b = obs["baseline"], obs["candidate"]
+        if "groups" in plan:
+            gains = {name: gain(a[name], b[name]) for name in plan["groups"]}
+            values = list(gains.values())
+            result = {"gains": {name: str(d) for name, d in gains.items()}}
+        else:
+            values = [gain(a, b)]
+            result = {"gain": str(values[0])}
+        result["verdict"] = ("positive" if min(values) >= Decimal(str(plan["threshold"])) else
+                             "negative" if max(values) <= 0 else "uncertain")
+        return result
 
 
 def signatures(plan):
     # Не включаем название идеи, автора, порог и split. Одно переименование не создаёт опыт.
     return tuple(clean(plan[k]) for k in ("baseline", "candidate", "dataset", "conditions", "procedure"))
+
+
+def check_new_entry(project, r):
+    """Подсказки для новых записей. Старые журналы воспроизводятся по прежним правилам."""
+    if r["kind"] == "decide" and r["action"] == "reject":
+        trial = get_trial(project, r["plan"])
+        require(trial.get("observation", {}).get("status") != "failed",
+                "Сбой не опровергает гипотезу. Выберите defer и устраните причину сбоя.")
+    if r["kind"] != "plan" or any(k in r for k in ("replicate_of", "retest_of", "difference")):
+        return
+    # Даже при новой формулировке обычно сохраняются набор и параметры измерения.
+    for key, trial in reversed(project["plans"].items()):
+        if trial["state"] != "concluded":
+            continue
+        if trial["verdict"] != "negative" and effective(trial) not in ("reject", "disputed"):
+            continue
+        old = trial["plan"]
+        if clean(old["dataset"]) != clean(r["dataset"]):
+            continue
+        same = sum(words(old[k]) == words(r[k]) for k in ("baseline", "metric", "conditions"))
+        if same >= 2:
+            raise Invalid(
+                f"Возможный повтор {key} (идея {old['idea']}). Совпадают набор и условия сравнения. "
+                f"Ранее: {old['candidate'][:160]}. Проверьте show {key}. "
+                "Для пересмотра используйте прежнюю идею, retest_of и reason. "
+                "Для другого метода опишите отличие в difference.")
 
 
 def check_plan(r, project):
@@ -194,12 +250,21 @@ def check_plan(r, project):
         require(r["threshold"] > 0, "threshold — минимальный положительный выигрыш")
     if "runner_sha256" in r:
         require(DIGEST.fullmatch(r["runner_sha256"]), "runner_sha256 — SHA-256 в нижнем регистре")
+    if "groups" in r:
+        require(r["direction"] != "qualitative", "Группы доступны для числовых сравнений")
+        require(len(set(map(clean, r["groups"]))) == len(r["groups"]), "Повтор группы")
+    if "inputs" in r:
+        require("runner_sha256" in r, "Снимки входов требуют --runner")
+        check_inputs(r["inputs"])
+    if "method" in r:
+        identifier(r["method"])
     key = signatures(r)
     require(key[0] != key[1], "Одинаковые база и кандидат")
     plans = project["plans"]
     exact = [k for k, v in plans.items() if signatures(v["plan"]) == key]
     similar = [k for k, v in plans.items() if v["plan"]["idea"] == r["idea"]
-               or signatures(v["plan"])[:2] == key[:2]]
+               or signatures(v["plan"])[:2] == key[:2]
+               or ("method" in r and r["method"] == v["plan"].get("method"))]
     repeat = r.get("retest_of") or r.get("replicate_of")
     require(not ("retest_of" in r and "replicate_of" in r), "Выберите только один вид повтора")
     require(bool(repeat) == ("reason" in r), "Укажите родителя и причину повтора reason вместе")
@@ -215,17 +280,16 @@ def check_plan(r, project):
                 "Сначала завершите или отмените исходный опыт")
         if "replicate_of" in r:
             require("conclusion" in old and old["state"] == "concluded", "Для репликации нужен действующий вывод")
-            required = {k: v for k, v in old["plan"].items()
-                        if k not in ("id", "retest_of", "replicate_of", "reason")}
-            require(all(r.get(k) == v for k, v in required.items()) and
-                    r.get("runner_sha256") == required.get("runner_sha256"),
+            meta = {"id", "retest_of", "replicate_of", "reason", "difference"}
+            required = {k: v for k, v in old["plan"].items() if k not in meta}
+            require({k: v for k, v in r.items() if k not in meta} == required,
                     "Репликация требует тех же полей плана")
             require(not any(plans[k]["state"] in ("planned", "claimed", "running", "observed") for k in exact),
                     "Уже есть открытая репликация")
         else:
             require(repeat in similar, "Повтор должен продолжать ту же идею или пару решений")
     elif similar:
-        raise Invalid(f"Такую идею или пару проверяли в {', '.join(similar)}. Укажите retest_of и reason.")
+        raise Invalid(f"Такую идею, метод или пару проверяли в {', '.join(similar)}. Укажите retest_of и reason.")
 
 
 def source_record(projects, project, ref):
