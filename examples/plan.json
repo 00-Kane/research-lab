@@ -1,0 +1,15 @@
+{
+  "kind": "plan",
+  "id": "p1",
+  "idea": "fold",
+  "baseline": "Сравнение после casefold",
+  "candidate": "Заменять ё во всех ключах",
+  "dataset": "pilot-v1",
+  "conditions": "Одинаковая ручная разметка шести пар, один проход",
+  "procedure": "Сравнить обе функции на каждой паре, проверить перечни ошибок",
+  "budget": "6 пар, до 10 секунд",
+  "metric": "Верные сравнения из 6",
+  "direction": "max",
+  "threshold": 2,
+  "split": "pilot"
+}

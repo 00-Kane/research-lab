@@ -1,0 +1,262 @@
+"""Точка входа Research Lab. Все рабочие пути задаются явно или относительно текущей папки."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+
+from research.journal import open_lab, restore, write_new
+from research.model import (MAX_FILE, SCHEMA, Invalid, attachment, clean, digest, file_bytes,
+                            require, shape, strict_json)
+from research.runner import run_local
+from research.search import detail, find, related, scan, visible
+from research.views import brief, comparison, counts, outcome, report
+
+
+def parser():
+    ap = argparse.ArgumentParser(description="Research Lab · локальный журнал исследований",
+                                 epilog="Общие параметры укажите до команды. Пример — python lab.py -p demo -a anna claim p1")
+    ap.add_argument("--db", type=Path, default=Path(".lab/lab.sqlite"), help="база, по умолчанию .lab/lab.sqlite")
+    ap.add_argument("-p", "--project", help="проект, при единственном проекте можно опустить")
+    ap.add_argument("-a", "--actor", help="имя исполнителя, обязательно для записей, кроме new")
+    ap.add_argument("--json", action="store_true", help="машиночитаемый вывод")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="КОМАНДА")
+    new = sub.add_parser("new", help="создать проект и при необходимости базу")
+    new.add_argument("id")
+    new.add_argument("goal")
+    sub.add_parser("status", help="обзор проектов")
+    sub.add_parser("verify", help="проверить SQLite, связи и историю всех проектов")
+    schema = sub.add_parser("schema", help="поля записи для ИИ")
+    schema.add_argument("kind", choices=[k for k in SCHEMA if k not in ("project", "start")])
+    add = sub.add_parser("add", help="записать JSON или массив JSON одной транзакцией")
+    add.add_argument("file", help="файл UTF-8 или - для stdin")
+    add.add_argument("--attach", type=Path, help="сохранить локальный файл с source или observe")
+    add.add_argument("--runner", type=Path, help="закрепить версию скрипта в plan")
+    add.add_argument("--dry-run", action="store_true", help="проверить без записи")
+    for cmd, label in (("claim", "взять план"), ("release", "освободить план"), ("takeover", "перехватить с объяснением"),
+                       ("cancel", "отменить свободный или свой план"), ("withdraw", "отозвать вывод или измерение"),
+                       ("review", "проверить вывод другого исполнителя"), ("decide", "записать решение владельца"),
+                       ("note", "сохранить промежуточный факт и следующий шаг")):
+        p = sub.add_parser(cmd, help=label)
+        p.add_argument("plan")
+        if cmd == "review":
+            p.add_argument("opinion", choices=("support", "challenge", "unsure"))
+        if cmd == "decide":
+            p.add_argument("action", choices=("adopt", "reject", "defer"))
+        if cmd == "note":
+            p.add_argument("fact")
+            p.add_argument("next")
+        elif cmd != "claim":
+            p.add_argument("reason")
+    run = sub.add_parser("run", help="запустить явно указанный доверенный скрипт Python")
+    run.add_argument("plan")
+    run.add_argument("script", type=Path)
+    run.add_argument("--timeout", type=int, default=60)
+    show = sub.add_parser("show", help="карточка по ID с зависимостями и историей")
+    show.add_argument("id")
+    for cmd, label in (("scan", "поиск в локальных текстах и коде"), ("find", "поиск в журнале"),
+                       ("brief", "передача дел в следующую сессию"), ("log", "последние действия проекта")):
+        p = sub.add_parser(cmd, help=label)
+        if cmd == "scan":
+            p.add_argument("folder", type=Path)
+        if cmd == "find":
+            p.add_argument("--all", action="store_true", help="искать во всех проектах базы")
+        if cmd in ("find", "scan"):
+            p.add_argument("query")
+        p.add_argument("--limit", type=int, default=5 if cmd == "brief" else 15)
+    view = sub.add_parser("report", help="создать автономный HTML-отчёт")
+    view.add_argument("--out", type=Path, help="путь .html, по умолчанию рядом с БД")
+    for cmd, label in (("export", "архив всей базы в JSON"), ("restore", "восстановить в новую базу"),
+                       ("extract", "сохранить вложение или журнал запуска по номеру события")):
+        p = sub.add_parser(cmd, help=label)
+        if cmd == "extract":
+            p.add_argument("seq", type=int)
+        p.add_argument("path", type=Path)
+    return ap
+
+
+def actor(args):
+    require(args.actor and args.actor.strip(), "Укажите исполнителя перед командой, например -a anna")
+    return clean(args.actor)
+
+
+def records(args):
+    if args.cmd != "add":
+        return [{"kind": args.cmd, **{field: getattr(args, field) for field in SCHEMA[args.cmd][0].split()}}]
+    raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
+    value = strict_json(raw.decode("utf-8-sig"))
+    rows = value if isinstance(value, list) else [value]
+    require(0 < len(rows) <= 500, "Нужна одна запись или список из 1–500 записей")
+    for r in rows:
+        require(isinstance(r, dict) and r.get("kind") not in ("project", "start") and
+                not ({"file", "run"} & r.keys()), "Вход add не допускает project, start, file или run")
+    if args.attach:
+        require(len(rows) == 1 and rows[0].get("kind") in ("source", "observe"), "Вложение только для одного source или observe")
+        require(args.attach.stat().st_size <= MAX_FILE, "Размер вложения превышает 1 МиБ")
+        rows[0]["file"] = attachment(args.attach.name, args.attach.read_bytes())
+    if args.runner:
+        require(len(rows) == 1 and rows[0].get("kind") == "plan" and "runner_sha256" not in rows[0],
+                "--runner только для одного plan без runner_sha256")
+        require(args.runner.suffix == ".py" and 0 < args.runner.stat().st_size <= MAX_FILE,
+                "Укажите скрипт .py размером до 1 МиБ")
+        rows[0]["runner_sha256"] = digest(args.runner.read_bytes())
+    return rows
+
+
+def record_batch(args):
+    by = actor(args)
+    rows = records(args)
+    preview = getattr(args, "dry_run", False)
+    with open_lab(args.db, write=True, preview=preview) as lab:
+        project = lab.choose(args.project)
+        p = lab.projects[project]
+        before = len(lab.history)
+        added = []
+        for r in rows:
+            kind = shape(r)
+            similar = related(p, r)
+            if kind == "observe":
+                t = p["plans"].get(r["plan"])
+                require(t and t.get("lease", before + 1) <= before,
+                        "Сначала сохраните план и возьмите его через claim отдельной командой")
+            seq = lab.add(project, by, r)
+            key = r.get("id", r.get("plan"))
+            item = {"seq": seq, "kind": kind, "id": key, "similar": similar}
+            if kind == "observe":
+                t = p["plans"][key]
+                item["verdict"] = t["verdict"]
+                item["comparison"] = comparison(t)
+            added.append(item)
+    result = {"project": project, "saved": not preview, "records": added}
+    lines = ["Проверено без записи" if preview else f"Сохранено · {project}"]
+    for row in added:
+        lines.append(f"#{row['seq']} {row['kind']} {row['id']} {row.get('comparison', '')}".rstrip())
+        if row["similar"]:
+            lines.append("Похожие записи, проверьте через show — " + ", ".join(row["similar"]))
+    return result, "\n".join(lines)
+
+
+def save_html(path, content):
+    path = Path(path).absolute()
+    require(path.suffix.lower() == ".html", "Отчёту нужно расширение .html")
+    marker = b"<!-- research-lab report v1 -->\n"
+    require(not path.is_symlink(), "Нельзя заменить ссылку отчётом")
+    if path.exists():
+        with path.open("rb") as f:
+            require(f.read(len(marker)) == marker, "Здесь уже есть другой файл")
+    with tempfile.NamedTemporaryFile("wb", delete=False, dir=path.parent) as f:
+        temp = Path(f.name)
+        f.write(marker + content.encode("utf-8"))
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def read(args, lab):
+    cmd = args.cmd
+    if cmd == "verify":
+        rows = lab.conn.execute("PRAGMA integrity_check").fetchall()
+        require(rows == [("ok",)], f"Повреждение SQLite {rows!r}")
+        return {"events": len(lab.history), "head": lab.top}, f"OK · {len(lab.history)} записей · SHA-256 {lab.top}"
+    if cmd == "export":
+        write_new(args.path, (json.dumps(lab.export(), indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        return {"head": lab.top, "path": str(args.path)}, f"Архив всех проектов · {args.path.resolve()}"
+    if cmd == "extract":
+        require(1 <= args.seq <= len(lab.history), "Неизвестный номер события")
+        event = lab.history[args.seq - 1]
+        require(args.project in (None, event["project"]), "Событие другого проекта")
+        r = event["record"]
+        if "run" in r:
+            content = json.dumps(r["run"], ensure_ascii=False, indent=2).encode("utf-8")
+        else:
+            require("file" in r or "script" in r, "В этом событии нет файла")
+            content = file_bytes(r.get("file", r.get("script")))
+        write_new(args.path, content)
+        return {"sha256": digest(content)}, f"Извлечено · {args.path.resolve()}"
+    if cmd == "status":
+        ps = [lab.choose(args.project)] if args.project else lab.projects
+        rows = {k: {"goal": lab.projects[k]["goal"], **counts(lab.projects[k])} for k in ps}
+        return rows, "\n".join(f"{k} · {d['goal']} · открыто {d['open']}, улучшений {d['positive']}, "
+                               f"без улучшения {d['negative']}, неопределённых {d['uncertain']}, снято {d['closed']}"
+                               for k, d in rows.items())
+    if cmd == "find":
+        projects = lab.projects if args.all else [lab.choose(args.project)]
+        matches = find(lab, projects, args.query, args.limit)
+        lines = [f"{m['project']}/{m['id']} · {m['kind']} · {m['label']} · "
+                 f"{m['state'] or ''} {m['verdict'] or ''} {m['lesson'] or ''} {m['revisit'] or ''}".rstrip()
+                 for m in matches]
+        return matches, "\n".join(lines) or "Совпадений нет"
+    project = lab.choose(args.project)
+    if cmd == "brief":
+        text = brief(lab, project, args.limit, args.db)
+        return {"project": project, "brief": text}, text
+    if cmd == "log":
+        events = [e for e in lab.history if e["project"] == project][-args.limit:]
+        return visible(events), "\n".join(f"#{e['seq']} {e['at']} {e['actor']} {e['record']['kind']} "
+                                         f"{e['record'].get('plan', e['record'].get('id', ''))}" for e in events)
+    if cmd == "show":
+        return detail(lab, project, args.id), None
+    if cmd == "report":
+        path = args.out or args.db.parent / f"report-{project}.html"
+        save_html(path, report(lab, project))
+        return {"path": str(path.resolve())}, f"Обзор · {path.resolve()}"
+    raise Invalid(f"Неизвестная команда {cmd}")
+
+
+def dispatch(args):
+    cmd = args.cmd
+    if hasattr(args, "limit"):
+        require(1 <= args.limit <= 1000, "--limit от 1 до 1000")
+    if cmd == "new":
+        require(args.project in (None, args.id), "Не смешивайте два проекта в new")
+        with open_lab(args.db, create=True) as lab:
+            lab.add(args.id, actor(args) if args.actor else "owner", {"kind": "project", "goal": args.goal})
+        return {"project": args.id, "db": str(args.db.resolve())}, f"Проект {args.id} создан · {args.db.resolve()}"
+    if cmd == "schema":
+        mandatory, optional = SCHEMA[args.kind]
+        return {"kind": args.kind, "required": mandatory.split(),
+                "optional": [k for k in optional.split() if k not in ("file", "run")]}, None
+    if cmd == "restore":
+        data = strict_json(args.path.read_text(encoding="utf-8-sig"))
+        restore(args.db, data)
+        return {"head": data["head"]}, f"База восстановлена · {args.db.resolve()}"
+    if cmd == "scan":
+        data = scan(args.folder, args.query, args.limit)
+        lines = [f"{r['path']}:{r['line']} · {r['text']}" for r in data["hits"]]
+        return data, "\n".join(lines + [f"Прочитано {data['scanned']}, пропущено {data['skipped']}, "
+                                       f"совпадений в файлах {data['matching']}"])
+    if cmd == "run":
+        trial = run_local(args.db, args.project, actor(args), args.plan, args.script, args.timeout)
+        status = trial["observation"]["status"]
+        return {"status": status, "verdict": trial["verdict"], "comparison": comparison(trial),
+                "evidence": trial["observation"]["evidence"]}, (
+            f"{outcome(trial)} · {comparison(trial)}\n{trial['observation']['evidence']}\n"
+            "Наблюдение записано. Следующий шаг — conclude.")
+    if cmd == "add" or cmd in SCHEMA:
+        return record_batch(args)
+    with open_lab(args.db) as lab:
+        return read(args, lab)
+
+
+def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    args = parser().parse_args()
+    try:
+        data, text = dispatch(args)
+        if args.json or text is None:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print(text)
+        return 3 if args.cmd == "run" and data["status"] != "ok" else 0
+    except (OSError, ValueError, sqlite3.Error, RecursionError, OverflowError) as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False) if args.json else f"Ошибка. {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

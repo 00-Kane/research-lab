@@ -1,0 +1,9 @@
+.lab/
+.demo/
+.test-data/
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db
+*.db-*
+/scratch/

@@ -1,0 +1,85 @@
+<!-- research-lab report v1 -->
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>archive · Research Lab</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f4ef;color:#223432;font:16px/1.5 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere}
+header,main,footer{max-width:1120px;margin:auto;padding:20px 32px}
+header{padding-top:40px}
+nav,.top{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+nav{justify-content:space-between}
+nav b{letter-spacing:.1em;font-size:.84rem;color:#016458}
+nav span,small,footer{color:#566562}
+h1{font:normal clamp(2.1rem,5vw,3.8rem)/1.15 Georgia,serif;margin:34px 0 16px;max-width:27ch}
+h2{font-size:1.4rem;margin:32px 0 12px}
+h3{font-size:1.32rem;line-height:1.28;margin:16px 0 4px}
+p{margin:.65em 0}
+.metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+input,button{color:inherit;font:inherit;border:1px solid #cbd6ce;background:#fff;border-radius:10px;
+padding:10px 14px;text-align:left}
+button,summary{cursor:pointer}
+button:hover,button[aria-pressed=true]{border-color:#135e52;background:#e3efe3}
+button strong{font-weight:600;display:block;font-size:2rem}
+input{flex:1;min-width:120px}
+.top{margin:18px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;align-items:start}
+article,.library{background:#fff;border:1px solid #dce3de;padding:22px;border-radius:14px;min-width:0}
+.badge{font-weight:600;font-size:.88rem;display:inline-block;padding:3px 10px;margin-right:12px;border-radius:7px}
+.open{background:#e5eef8;color:#274972}.negative{background:#ffece3;color:#863518}.positive{background:#dbf0e3;color:#07563b}
+.uncertain{background:#fff0c8;color:#754903}.closed{background:#efefef;color:#414849}
+.measure{font-variant-numeric:tabular-nums;color:#42635f;margin:12px 0}
+summary{color:#075d56;font-weight:600;padding:8px 0}
+details{border-top:1px solid #dce3de;margin-top:14px}
+.library details:first-child{margin-top:0;border:0}
+dl{display:grid;grid-template-columns:minmax(6rem,30%) 1fr;gap:6px 12px;font-size:.94rem}
+dt{color:#546964}dd{margin:0;white-space:pre-wrap}
+footer{font-size:.88rem;margin-bottom:24px}
+@media(max-width:720px){.metrics{grid-template-columns:repeat(2,1fr)}header,main,footer{padding:18px}article{padding:15px}}
+@media print{.top{display:none}article{break-inside:avoid}.grid{display:block}body{background:#fff}}
+</style>
+</head>
+<body>
+<header>
+<nav><b>RESEARCH LAB / archive</b><span>Запись №34 · 2026-12-27 17:10 UTC</span></nav>
+<h1>Как найти отчёт без лишних совпадений?</h1>
+<p>Снимок журнала. Числа вверху учитывают завершённые выводы отдельно от текущей работы. Решение о применении указано в карточке.</p>
+</header>
+<main>
+<div class="metrics"><button data-filter="open"><strong>0</strong>В работе и в очереди</button><button data-filter="positive"><strong>2</strong>Улучшение</button><button data-filter="negative"><strong>1</strong>Без улучшения</button><button data-filter="uncertain"><strong>0</strong>Неопределённо</button><button data-filter="closed"><strong>0</strong>Снято</button></div>
+<div class="top"><input type="search" id="q" aria-label="Поиск в опытах" placeholder="Найти опыт, вывод или причину"><button id="all">Все опыты</button><span id="count" aria-live="polite"></span></div>
+<section class="grid"><article data-kind="positive"><span class="badge positive">Порог пройден</span><small>p3 · Проверка · demo-author</small><h3>Заменять ё только в отчёт и счёт</h3><div class="measure">3 → 6 · выигрыш 3 при пороге 2</div><p>На шести парах каталога 3 → 6, новых ошибок нет.</p><p><b>Отложено.</b> Разберите разногласия. Проверить на независимой выборке из архива.</p><details><summary>План и основания</summary><dl><dt>Идея</dt><dd>fold · Число верных сравнений возрастёт хотя бы на две пары из шести.</dd><dt>Основания</dt><dd>dictionary</dd><dt>Опровержение</dt><dd>На проверочной подборке выигрыш меньше двух или появляются ложные совпадения.</dd><dt>База</dt><dd>Сравнение после casefold</dd><dt>Данные</dt><dd>catalog-v2</dd><dt>Условия</dt><dd>Одинаковая ручная разметка шести пар, один проход</dd><dt>Проверка</dt><dd>Сравнить обе функции на каждой паре, проверить перечни ошибок</dd><dt>Критерий</dt><dd>Верные сравнения из 6 · больше лучше, выигрыш от 2</dd><dt>Бюджет</dt><dd>6 пар, до 10 секунд</dd><dt>Повтор</dt><dd>p2</dd><dt>Изменения</dt><dd>Доступен небольшой словарь, проверяем перенос на терминах каталога.</dd><dt>Скрипт SHA-256</dt><dd>75c02072bd781246be751e1c2fdb4c5f1f38621b0fa2dc2dfde644449c8db557</dd></dl><dl><dt>Сравнение</dt><dd>3 → 6 · выигрыш 3 при пороге 2</dd><dt>Свидетельство</dt><dd>Проверено 6 пар. Ошибки базы [&#x27;Отчёт/отчет&#x27;, &#x27;счет/счёт&#x27;, &#x27;СЧЁТ/счет&#x27;]. Ошибки кандидата [].</dd><dt>Исполнитель</dt><dd>demo-author</dd></dl><dl><dt>Предположение</dt><dd>Словарь, вероятно, допустим для однозначных названий.</dd><dt>Ограничения</dt><dd>Менялись и набор, и правило. Разница с p2 не доказывает причину улучшения.</dd><dt>Когда вернуться</dt><dd>При изменении словаря или языка.</dd></dl><dl><dt>Сомневаюсь · demo-reviewer</dt><dd>Слишком узкий словарь, охват не измерен.</dd></dl><dl><dt>Записанное решение</dt><dd>Отложено · demo-owner</dd><dt>Почему</dt><dd>Дождаться оценки на реальных заголовках.</dd></dl></details></article><article data-kind="negative"><span class="badge negative">Без улучшения</span><small>p2 · Проверка · demo-checker</small><h3>Заменять ё во всех ключах</h3><div class="measure">5 → 2 · выигрыш -3 при пороге 2</div><p>На неоднозначных парах 5 → 2 из 6. Появились 4 ложных совпадения.</p><p><b>Отклонено.</b> Продолжение в опытах p3</p><details><summary>План и основания</summary><dl><dt>Идея</dt><dd>fold · Число верных сравнений возрастёт хотя бы на две пары из шести.</dd><dt>Основания</dt><dd>dictionary</dd><dt>Опровержение</dt><dd>На проверочной подборке выигрыш меньше двух или появляются ложные совпадения.</dd><dt>База</dt><dd>Сравнение после casefold</dd><dt>Данные</dt><dd>ambiguity-v1</dd><dt>Условия</dt><dd>Одинаковая ручная разметка шести пар, один проход</dd><dt>Проверка</dt><dd>Сравнить обе функции на каждой паре, проверить перечни ошибок</dd><dt>Критерий</dt><dd>Верные сравнения из 6 · больше лучше, выигрыш от 2</dd><dt>Бюджет</dt><dd>6 пар, до 10 секунд</dd><dt>Повтор</dt><dd>p1</dd><dt>Изменения</dt><dd>В пилоте не было пар, которые одинаково выглядят после замены и имеют разные значения.</dd><dt>Скрипт SHA-256</dt><dd>75c02072bd781246be751e1c2fdb4c5f1f38621b0fa2dc2dfde644449c8db557</dd></dl><dl><dt>Сравнение</dt><dd>5 → 2 · выигрыш -3 при пороге 2</dd><dt>Свидетельство</dt><dd>Проверено 6 пар. Ошибки базы [&#x27;отчет/отчёт&#x27;]. Ошибки кандидата [&#x27;все/всё&#x27;, &#x27;осел/осёл&#x27;, &#x27;ведро/вёдро&#x27;, &#x27;лёт/лет&#x27;].</dd><dt>Исполнитель</dt><dd>demo-checker</dd></dl><dl><dt>Предположение</dt><dd>Возможно, общее правило стирает различия между значениями слов.</dd><dt>Ограничения</dt><dd>Шесть специально подобранных пар. Доли таких слов в архиве неизвестны.</dd><dt>Когда вернуться</dt><dd>Если появятся контекст или словарь.</dd></dl><dl><dt>Поддерживаю · demo-reviewer</dt><dd>Обнаружены разные значения «все» и «всё».</dd></dl><dl><dt>Записанное решение</dt><dd>Отклонено · demo-owner</dd><dt>Почему</dt><dd>Ложные совпадения неприемлемы для этих ключей.</dd></dl></details></article><article data-kind="positive"><span class="badge positive">Порог пройден</span><small>p1 · Пилот · demo-author</small><h3>Заменять ё во всех ключах</h3><div class="measure">2 → 6 · выигрыш 4 при пороге 2</div><p>В пилоте число верных сравнений выросло с 2 до 6.</p><p><b>Отложено.</b> Продолжение в опытах p2</p><details><summary>План и основания</summary><dl><dt>Идея</dt><dd>fold · Число верных сравнений возрастёт хотя бы на две пары из шести.</dd><dt>Основания</dt><dd>dictionary</dd><dt>Опровержение</dt><dd>На проверочной подборке выигрыш меньше двух или появляются ложные совпадения.</dd><dt>База</dt><dd>Сравнение после casefold</dd><dt>Данные</dt><dd>pilot-v1</dd><dt>Условия</dt><dd>Одинаковая ручная разметка шести пар, один проход</dd><dt>Проверка</dt><dd>Сравнить обе функции на каждой паре, проверить перечни ошибок</dd><dt>Критерий</dt><dd>Верные сравнения из 6 · больше лучше, выигрыш от 2</dd><dt>Бюджет</dt><dd>6 пар, до 10 секунд</dd><dt>Скрипт SHA-256</dt><dd>75c02072bd781246be751e1c2fdb4c5f1f38621b0fa2dc2dfde644449c8db557</dd></dl><dl><dt>Сравнение</dt><dd>2 → 6 · выигрыш 4 при пороге 2</dd><dt>Свидетельство</dt><dd>Проверено 6 пар. Ошибки базы [&#x27;отчет/отчёт&#x27;, &#x27;елка/ёлка&#x27;, &#x27;Счет/счёт&#x27;, &#x27;ёж/еж&#x27;]. Ошибки кандидата [].</dd><dt>Исполнитель</dt><dd>demo-author</dd></dl><dl><dt>Предположение</dt><dd>Возможно, в пилоте преобладали варианты одного написания.</dd><dt>Ограничения</dt><dd>Только 6 учебных примеров. Не проверены слова с разными смыслами.</dd><dt>Когда вернуться</dt><dd>Если в архиве встретятся разные смыслы при замене ё.</dd></dl><dl><dt>Записанное решение</dt><dd>Отложено · demo-owner</dd><dt>Почему</dt><dd>Учебный пилот, нужна проверка на неоднозначных словах.</dd></dl></details></article></section>
+<p id="empty" hidden>Подходящих опытов нет. Сбросьте фильтр или добавьте план в журнал.</p>
+<h2>Накопленные знания</h2>
+<section class="library"><details><summary>Сводка · scope · Глобальная замена ё дала ложные совпадения. Словарное правило заслуживает отдельной проверки.</summary><dl><dt>Опыты</dt><dd>p1, p2, p3</dd><dt>Применимость</dt><dd>Только три учебных набора русских ключей, по шесть пар в каждом.</dd><dt>Оговорка</dt><dd>Менялись и данные, и правило. Перенос на весь архив пока не подтверждён.</dd><dt>Пересмотр</dt><dd>После парного сравнения обоих правил на одной независимой выборке.</dd></dl></details></section>
+<h2>Идеи и границы применимости</h2>
+<section class="library"><details><summary>fold · При сравнении ключей заменять ё на е.</summary><dl><dt>Гипотеза</dt><dd>Число верных сравнений возрастёт хотя бы на две пары из шести.</dd><dt>Как применить</dt><dd>Для русского справочника нормализовать обе стороны после casefold.</dd><dt>Риск</dt><dd>Разные термины могут получить один ключ.</dd><dt>Опровержение</dt><dd>На проверочной подборке выигрыш меньше двух или появляются ложные совпадения.</dd><dt>Источники</dt><dd>dictionary</dd><dt>Метки</dt><dd>нормализация, архив</dd></dl></details></section>
+<h2>Источники</h2>
+<section class="library"><details><summary>dictionary · В подборке есть варианты написания «отчёт» и «отчет», а также разные слова «все» и «всё».</summary><dl><dt>Область</dt><dd>Лексикография</dd><dt>Источник</dt><dd>examples/search_pair.py</dd><dt>Версия</dt><dd>1</dd><dt>Место</dt><dd>DATA и normalize</dd><dt>Зачем</dt><dd>Проверим влияние словарного правила на поиск по ключам архива.</dd><dt>Метки</dt><dd>поиск, нормализация, поиск аналогов</dd><dt>Вложение SHA-256</dt><dd>75c02072bd781246be751e1c2fdb4c5f1f38621b0fa2dc2dfde644449c8db557</dd></dl></details></section>
+</main>
+<footer>Для актуального обзора повторите команду report. Реестр может содержать внутренние материалы.</footer>
+<script>
+const q=document.querySelector('#q'), buttons=document.querySelectorAll('[data-filter]'), cards=document.querySelectorAll('article')
+let selected=''
+const norm=s=>s.toLocaleLowerCase('ru').replaceAll('ё','е')
+function render(){
+  let n=0
+  for(const el of cards){
+    el.hidden=Boolean(selected && el.dataset.kind!==selected)||!norm(el.textContent).includes(norm(q.value.trim()))
+    if(!el.hidden)n++
+  }
+  for(const b of buttons)b.setAttribute('aria-pressed',String(selected===b.dataset.filter))
+  document.querySelector('#count').textContent=n+' из '+cards.length
+  document.querySelector('#empty').hidden=n>0
+}
+for(const b of buttons)b.onclick=()=>{selected=selected===b.dataset.filter?'':b.dataset.filter;render()}
+q.oninput=render
+document.querySelector('#all').onclick=()=>{selected='';q.value='';render()}
+render()
+</script>
+</body>
+</html>

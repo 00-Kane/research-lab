@@ -1,0 +1,120 @@
+"""Транзакционный журнал. Проекции воспроизводятся после проверки всей цепочки."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import sqlite3
+
+from .model import Invalid, apply, canonical, digest, fields, require, strict_json, string
+
+FORMAT = "research-lab/1"
+ZERO = "0" * 64
+
+
+def seal(body):
+    return digest(canonical(body).encode("utf-8"))
+
+
+def create_schema(connection):
+    connection.execute("CREATE TABLE events (seq INTEGER PRIMARY KEY, body TEXT NOT NULL, hash TEXT NOT NULL)")
+    connection.execute("CREATE TABLE head (format TEXT PRIMARY KEY, size INTEGER NOT NULL, hash TEXT NOT NULL)")
+    connection.execute("INSERT INTO head VALUES(?,?,?)", (FORMAT, 0, ZERO))
+
+
+class Journal:
+    def __init__(self, connection):
+        self.conn = connection
+        self.projects = {}
+        self.history = []
+        self.top = ZERO
+        heads = connection.execute("SELECT format, size, hash FROM head").fetchall()
+        require(len(heads) == 1 and heads[0][0] == FORMAT, "Неизвестная версия базы или повреждён заголовок")
+        for seq, text, checksum in connection.execute("SELECT seq, body, hash FROM events ORDER BY seq"):
+            body = strict_json(text)
+            require(isinstance(body, dict) and body.get("seq") == seq, f"Повреждена запись #{seq}")
+            self._accept(body, checksum)
+        require(heads[0][1:] == (len(self.history), self.top), "Конец журнала не совпадает с заголовком")
+
+    def _accept(self, body, checksum):
+        fields(body, "seq project actor at record prev")
+        seq = len(self.history) + 1
+        require(type(body["seq"]) is int and body["seq"] == seq and body["prev"] == self.top and
+                seal(body) == checksum, f"Нарушена цепочка журнала на записи #{seq}")
+        string(body["at"], "at")
+        require(datetime.fromisoformat(body["at"]).tzinfo is not None, "Нет часового пояса")
+        try:
+            apply(self.projects, body["project"], body["actor"], body["record"], seq)
+        except Invalid as e:
+            raise Invalid(f"Запись #{seq}. {e}") from e
+        self.history.append({**body, "hash": checksum})
+        self.top = checksum
+
+    def _insert(self, body, checksum):
+        self._accept(body, checksum)
+        self.conn.execute("INSERT INTO events VALUES(?,?,?)", (body["seq"], canonical(body), checksum))
+        self.conn.execute("UPDATE head SET size=?, hash=?", (body["seq"], checksum))
+
+    def add(self, project, actor, record):
+        body = {"seq": len(self.history) + 1, "prev": self.top, "project": project, "actor": actor,
+                "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "record": record}
+        self._insert(body, seal(body))
+        return body["seq"]
+
+    def choose(self, project):
+        if project is None and len(self.projects) == 1:
+            return next(iter(self.projects))
+        require(project in self.projects, f"Уточните -p ПРОЕКТ. Доступны {', '.join(self.projects)}")
+        return project
+
+    def export(self):
+        return {"format": FORMAT, "head": self.top, "events": self.history}
+
+    def import_all(self, dump):
+        fields(dump, "format head events")
+        require(dump["format"] == FORMAT and isinstance(dump["events"], list) and dump["events"],
+                "Неизвестный или пустой архив")
+        for event in dump["events"]:
+            require(isinstance(event, dict) and "hash" in event, "Нет контрольной суммы события")
+            self._insert({k: val for k, val in event.items() if k != "hash"}, event["hash"])
+        require(dump["head"] == self.top, "Архив неполный")
+
+
+@contextmanager
+def open_lab(path, *, write=False, create=False, preview=False):
+    """Для записи сначала захватывается блокировка, потом читается состояние."""
+    path = Path(path).resolve()
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        require(path.is_file(), f"База не найдена {path}. Создайте первый проект командой new")
+    mode = "rwc" if create else ("rw" if write else "ro")
+    db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, isolation_level=None, timeout=12)
+    try:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN IMMEDIATE" if write or create else "BEGIN")
+        if create and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+            create_schema(db)
+        yield Journal(db)
+        db.execute("ROLLBACK" if preview else "COMMIT")
+    finally:
+        db.close()
+
+
+def write_new(path, content):
+    """Не затираем файлы пользователя. Сначала пишем в новый файл."""
+    with Path(path).open("xb") as writer:
+        writer.write(content)
+        writer.flush()
+        os.fsync(writer.fileno())
+
+
+def restore(path, dump):
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(exist_ok=False)
+    try:
+        with open_lab(path, create=True) as lab:
+            lab.import_all(dump)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
