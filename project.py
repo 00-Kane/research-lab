@@ -1,5 +1,6 @@
 """One journal per project. Only reviewed, plain-text findings travel with Git."""
 from html import escape
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -119,7 +120,7 @@ def replace(path, text):
         temp.unlink(missing_ok=True)
 
 
-def sync(folder, db, project=None, goal=None, *, init=False):
+def sync(folder, db, project=None, goal=None, *, init=False, quiet=False):
     public = folder / "knowledge.json"
     index = folder / "README.md"
     ignore = folder / ".gitignore"
@@ -144,6 +145,11 @@ def sync(folder, db, project=None, goal=None, *, init=False):
     if not creating:
         upgrade.ensure(folder, db)
     with open_lab(db, create=creating, write=True) as journal:
+        if not creating or journal.history:
+            upgrade.guard(folder, journal)
+        else:
+            # Revalidate the folder under the same lock as initialization.
+            upgrade.layout(folder)
         # Read the portable copy under the same lock as the journal.
         incoming = []
         if public.exists():
@@ -180,14 +186,40 @@ def sync(folder, db, project=None, goal=None, *, init=False):
         pages = refresh(folder, journal, key)
         replace(public, json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
         replace(index, markdown(doc))
-    if creating:
-        upgrade.mark(folder)
-    print(f"{key} · переносимых записей {len(items)} · {index}")
-    print(f"Локальная карта · страниц {pages} · {folder / 'index.md'}")
+        if creating:
+            journal.protect_project()
+            upgrade.mark(folder)
+    if not quiet:
+        print(f"{key} · переносимых записей {len(items)} · {index}")
+        print(f"Локальная карта · страниц {pages} · {folder / 'index.md'}")
+    return journal.top
+
+
+def finish(folder, db):
+    """Run the existing stages, refusing to certify a different journal revision."""
+    require(db.is_file(), "Для finish нужна существующая база")
+    stage = "sync"
+    try:
+        head = sync(folder, db, quiet=True)
+        stage = "check-index"
+        with open_lab(db, write=True) as journal:
+            key = journal.choose(None)
+            require(journal.top == head, "Журнал изменился после sync. Повторите finish.")
+            upgrade.guard(folder, journal)
+            pages = refresh(folder, journal, key, check=True)
+            stage = "verify"
+            verified = lab.verify(journal)
+            stage = "report"
+            path = folder / f"report-{key}.html"
+            lab.save_html(path, lab.report(journal, key))
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise ValueError(f"finish · {stage} · {exc}") from exc
+    return dict(project=key, pages=pages, report=str(path), **verified)
 
 
 def main(argv):
-    require(len(argv) >= 2, "project.py КОРЕНЬ init [ID ЦЕЛЬ] | sync | update | check-index | guide | [параметры] КОМАНДА")
+    require(len(argv) >= 2, "project.py КОРЕНЬ init [ID ЦЕЛЬ] | sync | finish | update | check-index | guide | [параметры] КОМАНДА")
+    require(argv[0] != "--root", "Укажите каталог сразу после project.py без --root: project.py КОРЕНЬ guide")
     readonly = argv[1] == "--read-only"
     if readonly:
         argv = argv[:1] + argv[2:]
@@ -197,6 +229,14 @@ def main(argv):
     if standalone:
         argv = argv[:2] + argv[3:]
     folder, db = paths(argv[0], standalone=standalone)
+    if argv[1:] in (["finish"], ["--json", "finish"]):
+        require(not readonly, "Только чтение")
+        result = finish(folder, db)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if action == "--json" else
+              f"OK · {result['project']} · sync, check-index, verify, report · "
+              f"событий {result['events']} · страниц {result['pages']} · сборка {result['engine'][:12]} · "
+              f"{result['head'][:12]}\nОтчёт · {result['report']}")
+        return 0
     if action in ("init", "sync"):
         require(len(argv) == 2 or (action == "init" and len(argv) == 4), "Ожидается init [--standalone] [ID ЦЕЛЬ] или sync")
         sync(folder, db, *argv[2:], init=action == "init")
@@ -209,7 +249,7 @@ def main(argv):
     if action == "check-index":
         require(len(argv) == 2 and db.is_file(), "Нужна существующая база и команда check-index")
         with open_lab(db) as journal:
-            require(upgrade.current(folder), "Структура навигации устарела. Выполните sync.")
+            require(upgrade.ready(folder, journal), "Структура навигации устарела. Выполните guide.")
             count = refresh(folder, journal, journal.choose(None), check=True)
         print(f"OK · страниц {count} · {journal.top}")
         return 0
@@ -224,10 +264,26 @@ def main(argv):
             "В проектном режиме отчёт и данные остаются внутри .research")
     writing = args.cmd in ("add", "run", "report") or args.cmd in lab.SCHEMA
     require(not readonly or not writing, "Команда требует записи")
-    if not readonly and (args.cmd == "guide" or writing) and not getattr(args, "dry_run", False):
-        upgrade.ensure(folder, db)
+    entry = args.cmd == "guide" and args.query is None
+    if not readonly:
+        if (args.cmd == "guide" or writing) and not getattr(args, "dry_run", False):
+            upgrade.ensure(folder, db, entry=entry)
+            args.guard = partial(upgrade.guard, folder)
+        else:
+            upgrade.layout(folder)
     args.db = db
-    if args.cmd == "show" and args.short:
+    if entry:
+        with open_lab(db, guard=getattr(args, "guard", None)) as journal:
+            data, message = lab.read(args, journal)
+            info = upgrade.entry_status(folder, journal, data["project"])
+            data["compatibility"] = info
+            status = "совместима" if info["ready"] else "требует проверки"
+            label = f"v{info['layout']}" if info["layout"] is not None else "без подтверждённой версии"
+            index = {"aligned": "сверен с историей", "behind": "отстал от истории",
+                     "missing": "отсутствует", "pending": "перестройка прервана", "unknown": "не проверен"}
+            message = (f"Структура {label} · требуется v{upgrade.VERSION} · {status} · "
+                       f"индекс {index[info['index']]}\n" + message)
+    elif args.cmd == "show" and args.short:
         with open_lab(db) as journal:
             data, message = lab.read(args, journal)
             link = card_link(folder, journal, journal.choose(args.project), args.id)

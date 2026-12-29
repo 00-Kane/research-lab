@@ -296,7 +296,9 @@ def check_plan(r, project):
     if exact and "replicate_of" not in r and not (
         r.get("retest_of") in exact and all(plans[k]["state"] == "cancelled" for k in exact)
     ):
-        raise Invalid(f"Дубль {', '.join(exact)}. Изучите show. Для повтора нужны изменённые условия и retest_of.")
+        raise Invalid(f"Дубль {', '.join(exact)}. Совпадают baseline, candidate, dataset, conditions и procedure. "
+                      "Сверьте show ID --current. Для точной независимой проверки завершённого опыта "
+                      "укажите replicate_of и reason. Для изменённых условий нужны retest_of и reason.")
     if repeat:
         require(repeat in plans, f"Неизвестный исходный опыт {repeat}")
         old = plans[repeat]
@@ -305,15 +307,19 @@ def check_plan(r, project):
         if "replicate_of" in r:
             require("conclusion" in old and old["state"] == "concluded", "Для репликации нужен действующий вывод")
             meta = {"id", "retest_of", "replicate_of", "reason", "difference"}
-            required = {k: v for k, v in old["plan"].items() if k not in meta}
-            require({k: v for k, v in r.items() if k not in meta} == required,
-                    "Репликация требует тех же полей плана")
+            original = old["plan"]
+            changed = sorted(k for k in (original.keys() | r.keys()) - meta
+                             if k not in original or k not in r or original[k] != r[k])
+            require(not changed, f"Репликация требует тех же полей плана {repeat}. "
+                    f"Различаются поля: {', '.join(changed)}. Для изменённых условий "
+                    "проверьте retest_of и reason. Изменение одного порога не снимает запрет дублей.")
             require(not any(plans[k]["state"] in ("planned", "claimed", "running", "observed") for k in exact),
                     "Уже есть открытая репликация")
         else:
             require(repeat in similar, "Повтор должен продолжать ту же идею или пару решений")
     elif similar:
-        raise Invalid(f"Такую идею, метод или пару проверяли в {', '.join(similar)}. Укажите retest_of и reason.")
+        raise Invalid(f"Такую идею, метод или пару проверяли в {', '.join(similar)}. "
+                      "Укажите retest_of и reason. Поля difference для связанного плана недостаточно.")
 
 
 def source_record(projects, project, ref):
@@ -382,6 +388,13 @@ def effective(trial):
     return trial.get("decision", {}).get("action")
 
 
+def needs_other_actor(plan, project, actor):
+    if "replicate_of" not in plan:
+        return False
+    old = project["plans"][plan["replicate_of"]]
+    return actor in (old["owner"], old.get("observer"))
+
+
 def step(t, project, r, actor, seq):
     kind, state = r["kind"], t["state"]
     owner, plan = t["owner"], t["plan"]
@@ -392,9 +405,7 @@ def step(t, project, r, actor, seq):
         else:
             require(state in ("claimed", "running", "observed") and actor != owner,
                     "Перехват возможен только у другого исполнителя незавершённого опыта")
-        if "replicate_of" in plan:
-            old = project["plans"][plan["replicate_of"]]
-            require(actor not in (old["owner"], old.get("observer")), "Репликацию проводит другой исполнитель")
+        require(not needs_other_actor(plan, project, actor), "Репликацию проводит другой исполнитель")
         t["owner"] = actor
         t["lease"] = seq
         if state != "observed":

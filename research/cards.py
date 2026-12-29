@@ -341,6 +341,14 @@ def _card(p, keys):
         for f in findings:
             if not attention and f["outcome"] in ("negative", "failed", "uncertain"):
                 attention = f"{FINDINGS[f['outcome']]} · {f['id']}"
+        # Keep the dated decision on the first page. The status of a trial
+        # is a separate fact and must not stand in for the method's decision.
+        latest = next((f for f in findings if f["outcome"] == "decision"), None)
+        if latest:
+            sections.insert(0, _finding(latest))
+            findings.remove(latest)
+            if trials:
+                summary = f"Решение от {latest['date']} · {latest['title']} · Последний опыт · {summary}"
         sections.extend(_idea(r) for r in ideas)
         sections.extend(_finding(f) for f in findings)
     # Propagate explicit source domains to untagged methods. Summary-only

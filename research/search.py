@@ -19,7 +19,7 @@ def visible(obj):
     return obj
 
 
-def detail(lab, project, key):
+def detail(lab, project, key, *, history=True):
     p = lab.projects[project]
     require(key in p["origins"], f"Не найдено {project}/{key}")
     origin = p["origins"][key]
@@ -43,8 +43,9 @@ def detail(lab, project, key):
     elif kind == "source":
         result["uses"] = [f"{pr}/{k}" for pr, data in lab.projects.items() for k, idea in data["ideas"].items()
                           if f"{project}/{key}" in idea["sources"] or (project == pr and key in idea["sources"])]
-    result["history"] = [e for e in lab.history if e["project"] == project and
-                         e["record"].get("plan", e["record"].get("id")) == key]
+    if history:
+        result["history"] = [e for e in lab.history if e["project"] == project and
+                             e["record"].get("plan", e["record"].get("id")) == key]
     return visible(result)
 
 

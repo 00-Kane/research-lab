@@ -20,7 +20,8 @@ HOME = """# Research Lab · быстрый вход
 
 1. Для текущей задачи сначала прочитайте журнал решений самого проекта.
 2. Найдите тему через раздел карты или запрос `guide "слова" --limit 5`.
-3. Откройте отдельную карточку. Для доказательств используйте `show ID`.
+3. Найдите решения через `guide "слова" --decisions`. В `show ID --short` есть факты и ссылки.
+4. Для всех полей без сокращений используйте `show ID --current`, для истории событий — `show ID`.
 
 Эта локальная копия создаётся из проверенной истории при `sync`.
 При изменении истории `guide` сразу видит новые записи. Актуальность файлов проверяет `check-index`.
@@ -98,7 +99,7 @@ def card_link(base, journal, project, key):
     return None
 
 
-def refresh(base, journal, project, *, check=False):
+def refresh(base, journal, project, *, check=False, preview=False):
     """Caller holds journal lock. Only files we can positively identify are managed."""
     identifier(project)
     require(_safe(base, folder=True), "Нет рабочего журнала для навигации")
@@ -130,8 +131,11 @@ def refresh(base, journal, project, *, check=False):
         require(old is None or (old.endswith(STAMP) and any(observed[key] == group.get(key) for group in allowed)),
                 f"Ручные изменения сохранены в {path}. Вынесите их из созданных страниц перед sync.")
         changes.append((key, old, new))
-    if check:
-        require(not changes and existing == expected and not pending.exists(), "Навигация устарела или не создана. Выполните sync.")
+    if check or preview:
+        aligned = not changes and existing == expected and not pending.exists()
+        if preview:
+            return len(data) if aligned else None
+        require(aligned, "Навигация устарела или не создана. Выполните sync.")
         return len(data)
     if changes:
         # Persist exactly what we saw and what we will write. Repeated failures

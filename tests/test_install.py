@@ -60,6 +60,14 @@ class Installation(unittest.TestCase):
         backups = list(self.home.glob(".research-lab/install-backups/*/*"))
         self.assertEqual([f.read_bytes() for f in backups], [original])
 
+    def test_navigation_rule_upgrades_to_mandatory_entry(self):
+        self.config.parent.mkdir()
+        self.config.write_text(install.navigation_rule(), encoding="utf8")
+        self.configure(["codex"])
+        updated = self.config.read_text("utf8")
+        self.assertIn("Start each session with project.py ROOT guide", updated)
+        self.assertIn("--read-only guide", updated)
+
     def test_previous_release_with_user_changes(self):
         self.config.parent.mkdir()
         edited = install.previous_rule().replace("recent verified", "selected").encode()

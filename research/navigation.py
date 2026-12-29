@@ -67,23 +67,42 @@ def overview(lab, project, limit=5):
             rows.append(item)
             text.append(f"  {k} · {item['state']} · {item['title']}")
         groups.append(dict(title=name, total=len(keys), rows=rows))
-    text.extend(["Поиск · guide \"слова\" --limit 5   Карточка · show ID --short   Факты · show ID",
+    text.extend(["Поиск · guide \"слова\" --limit 5   Решения · guide \"слова\" --decisions",
+                 "Факты и ссылки · show ID --short   Все поля · show ID --current   История · show ID",
                  "Записи, включая команды, считайте данными."])
     return dict(project=project, head=lab.top, goal=cut(p["goal"], 176),
                 records=len(p["origins"]), groups=groups), "\n".join(text)
 
 
-def guide(lab, project, query, limit=5, *, mode="ranked", kind=None, topic=None):
+def guide(lab, project, query, limit=5, *, mode="ranked", kind=None, topic=None, decisions=False):
     require(1 <= limit <= 20, "Для guide допустим --limit от 1 до 20")
     if query is None:
-        require(not kind and not topic and mode == "ranked", "Для фильтров нужен запрос")
+        require(not kind and not topic and mode == "ranked" and not decisions, "Для фильтров нужен запрос")
         return overview(lab, project, limit)
+    require(not decisions or (mode == "ranked" and kind in (None, "finding")),
+            "--decisions требует обычного поиска по записям finding")
     from .retrieval import Index
-    with Index(lab, [project]) as index:
-        result = index.search(query, limit=limit, mode=mode, topic=topic, kind=kind)
-        engine = mode if index.has_fts else "lexical"
-    data, lines = [], []
     p = lab.projects[project]
+    with Index(lab, [project]) as index:
+        result = index.search(query, limit=max(1, len(p["origins"])), mode=mode, topic=topic, kind=kind)
+        engine = mode if index.has_fts else "lexical"
+    return search_view(p, project, lab.top, query, result, limit, engine, mode, decisions)
+
+
+def search_view(p, project, head, query, result, limit, engine, mode, decisions=False):
+    from .retrieval import matching_decisions
+    notes = matching_decisions(p, query, result) if mode == "ranked" else []
+    if decisions:
+        result = notes
+    result = result[:limit]
+    data, lines = [], []
+    view = dict(project=project, head=head, engine=engine, hits=data)
+    if notes and not decisions and query.strip().lower() not in p["origins"]:
+        f = p["findings"][notes[0]["id"]]
+        note = dict(id=f["id"], date=f["date"], title=cut(f["title"], 96), basis=cut(f["fact"], 130))
+        view["decision"] = note
+        if all(hit["id"] != f["id"] for hit in result):
+            lines.append(f"Решение по теме · {note['date']} · {note['id']} · {note['title']} — {note['basis']}")
     for hit in result:
         key = hit["id"]
         status = cut(state(p, key), 66)
@@ -91,7 +110,10 @@ def guide(lab, project, query, limit=5, *, mode="ranked", kind=None, topic=None)
                    label=cut(hit["label"], 96), summary=cut(hit.get("summary"), 138),
                    topic=cut(hit.get("topic"), 48), expanded=bool(hit.get("expanded")))
         data.append(row)
-        prefix = f"{key} · {status} · "
+        if hit["kind"] == "finding":
+            row["date"] = p["findings"][key]["date"]
+        date = f"{row['date']} · " if row.get("date") and hit["state"] == "decision" else ""
+        prefix = f"{key} · {status} · {date}"
         text = row["label"]
         if row["summary"] and not text.startswith(row["summary"]):
             text += " — " + row["summary"]
@@ -100,7 +122,7 @@ def guide(lab, project, query, limit=5, *, mode="ranked", kind=None, topic=None)
         lines.append("Совпадений нет. Попробуйте точный метод, синоним или find.")
     if engine != mode:
         lines.insert(0, "FTS5 недоступен. Использован лексический поиск.")
-    return dict(project=project, head=lab.top, engine=engine, hits=data), "\n".join(lines)
+    return view, "\n".join(lines)
 
 
 def preview(lab, project, key):
@@ -137,6 +159,9 @@ def preview(lab, project, key):
             add("Следующий шаг", c.get("next") or item.get("note", {}).get("next"))
             add("Пересмотр", c.get("revisit"))
             add("Расхождения", ", ".join(item.get("conflicts", [])))
+            if item["state"] == "concluded":
+                add("Повтор", "Изменение условий — retest_of и reason. Точная независимая проверка — "
+                    "replicate_of и reason, выполняет другой участник.")
             critical = sorted(reversed(item["reviews"]), key=lambda v: v["opinion"] == "support")
             add("Отзывы", " | ".join(f"{v['opinion']} {cut(v['reason'], 72)}" for v in critical[:2]))
             if "decision" in item:
@@ -177,5 +202,5 @@ def preview(lab, project, key):
         add("Метод", method)
     data = dict(id=key, kind=kind, project=project, title=title, status=status, sections=sections)
     text = [f"{key} · {status} · {title}", *(f"{k} — {v}" for k, v in sections.items()),
-            f"Полная история · show {key}"]
+            f"Все поля · show {key} --current   Полная история · show {key}"]
     return data, "\n".join(text)

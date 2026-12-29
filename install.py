@@ -20,6 +20,14 @@ END = "<!-- research-lab:end -->"
 
 
 def rule():
+    return navigation_rule().replace(
+        "Start with guide and show ID --short.",
+        "Start each session with project.py ROOT guide before reading cards.\n"
+        "Use --read-only guide for read-only tasks. Stop writes on version conflicts.")
+
+
+def navigation_rule():
+    """Exact managed block before mandatory entry checks."""
     return f"""{BEGIN}
 ## Research Lab
 Use the research-lab skill before difficult design choices, when progress stalls,
@@ -100,7 +108,7 @@ def edit(path, remove):
     nl = "\r\n" if "\r\n" in text else "\n"
     block = rule().replace("\n", nl)
     if BEGIN in text or END in text:
-        known = (block, previous_rule().replace("\n", nl))
+        known = (block, navigation_rule().replace("\n", nl), previous_rule().replace("\n", nl))
         installed = next((version for version in known if version in text), None)
         if text.count(BEGIN) != 1 or text.count(END) != 1 or installed is None:
             raise ValueError(f"Edited block or another installation in {path}. Review it manually.")

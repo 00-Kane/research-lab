@@ -2,7 +2,7 @@
 
 English · [Русский](README.md) · [MIT](LICENSE)
 
-[Navigation guide and benchmark (Russian)](docs/navigation.md) · Start with `guide`, then `show ID --short`. Run `sync` to rebuild local Markdown cards and `check-index` to check them. Existing journals keep their history.
+[Navigation guide and benchmark (Russian)](docs/navigation.md) · Run `guide` without a query at the start of each agent session. For read-only tasks use `--read-only guide`. Upgrade all clients first. Migration backs up the journal and changes its SQLite compatibility marker so legacy writers stop. Events and exports stay intact. Use `check-index` to verify the generated pages.
 
 **Give the next AI session a record of what failed, why it failed, and what would justify trying again.** Research Lab keeps a searchable experiment journal in the Git repository where the work happens. Codex, Claude Code and DeepSeek Harness (DSH) can pick up the same investigation.
 
@@ -10,7 +10,13 @@ Imagine a search engine that treats the Russian letters *е* and *ё* as interch
 
 [Sample report](docs/example.html) · [Skill](distribution/research-lab/SKILL.md) · [Protocol](docs/protocol.md) · [Test notes](docs/checks.md)
 
+[Multi-project upgrades](distribution/research-lab/references/rollout.md) rebuild local navigation on request in selected or all available projects. The coordinator assigns a separate subagent per stale journal, verifies backups and collects private reports. Install the shared engine first.
+
+[Research Lab Critic](distribution/research-lab/references/critic.md) is an optional, owner-requested review of the tool itself. The coordinator can collect feedback from experienced agents and fresh reviewers across selected or all available local projects, then compare repeat trials. Feedback requests always go to verified forks of existing Codex chats. The coordinator archives verified temporary chats after saving the reports outside Git. Messaging requires a compatible client and explicit permission.
+
 ## Upgrade
+
+Navigation layout v2 surfaces dated decisions on the first page. Use `guide "topic" --decisions`, then `show ID --current` for full fields without event history. After an update to the journal, `finish` runs sync, index validation, journal verification and reporting in order. Upgrade all clients sharing one folder before rebuilding it. Older engines may reject layout v2.
 
 Run `git pull --ff-only` in the existing checkout. For an installer-managed setup, run `python install.py --dry-run` and then `python install.py` with your original client selection. The installer backs up the previous release’s unchanged rules and preserves manual edits. Start a new session.
 

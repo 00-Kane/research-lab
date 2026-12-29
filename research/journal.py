@@ -8,6 +8,9 @@ import sqlite3
 from .model import Invalid, apply, canonical, check_new_entry, digest, fields, require, shape, strict_json, string
 
 FORMAT = "research-lab/1"
+# Project writers before v2 check this field after BEGIN IMMEDIATE. Keep the
+# export format separate: neither the event representation nor its hashes change.
+PROJECT_FORMAT = "research-lab/project-2"
 ZERO = "0" * 64
 
 
@@ -21,19 +24,32 @@ def create_schema(connection):
     connection.execute("INSERT INTO head VALUES(?,?,?)", (FORMAT, 0, ZERO))
 
 
+def header(connection):
+    heads = connection.execute("SELECT format, size, hash FROM head").fetchall()
+    require(len(heads) == 1 and heads[0][0] in (FORMAT, PROJECT_FORMAT),
+            "Неизвестная версия базы или повреждён заголовок")
+    return heads[0]
+
+
 class Journal:
     def __init__(self, connection):
         self.conn = connection
         self.projects = {}
         self.history = []
         self.top = ZERO
-        heads = connection.execute("SELECT format, size, hash FROM head").fetchall()
-        require(len(heads) == 1 and heads[0][0] == FORMAT, "Неизвестная версия базы или повреждён заголовок")
+        self.storage, size, top = header(connection)
         for seq, text, checksum in connection.execute("SELECT seq, body, hash FROM events ORDER BY seq"):
             body = strict_json(text)
             require(isinstance(body, dict) and body.get("seq") == seq, f"Повреждена запись #{seq}")
             self._accept(body, checksum)
-        require(heads[0][1:] == (len(self.history), self.top), "Конец журнала не совпадает с заголовком")
+        require((size, top) == (len(self.history), self.top), "Конец журнала не совпадает с заголовком")
+
+    def protect_project(self):
+        if self.storage == FORMAT:
+            self.conn.execute("UPDATE head SET format=?", (PROJECT_FORMAT,))
+            self.storage = PROJECT_FORMAT
+        require(header(self.conn) == (PROJECT_FORMAT, len(self.history), self.top),
+                "Не удалось проверить версию журнала проекта")
 
     def _accept(self, body, checksum):
         fields(body, "seq project actor at record prev")
@@ -84,7 +100,7 @@ class Journal:
 
 
 @contextmanager
-def open_lab(path, *, write=False, create=False, preview=False):
+def transaction(path, *, write=False, create=False, preview=False):
     """Для записи сначала захватывается блокировка, потом читается состояние."""
     path = Path(path).resolve()
     if create:
@@ -98,10 +114,19 @@ def open_lab(path, *, write=False, create=False, preview=False):
         db.execute("BEGIN IMMEDIATE" if write or create else "BEGIN")
         if create and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
             create_schema(db)
-        yield Journal(db)
+        yield db
         db.execute("ROLLBACK" if preview else "COMMIT")
     finally:
         db.close()
+
+
+@contextmanager
+def open_lab(path, *, write=False, create=False, preview=False, guard=None):
+    with transaction(path, write=write, create=create, preview=preview) as db:
+        journal = Journal(db)
+        if guard:
+            guard(journal)
+        yield journal
 
 
 def write_new(path, content):

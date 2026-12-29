@@ -114,6 +114,25 @@ def _phrases(text):
     return set(zip(words, words[1:]))
 
 
+def matching_decisions(project, query, matches):
+    """Prefer coverage, then source date. A mention in a path or next step is insufficient."""
+    terms = {_root(t) for t in _tokens(query) if t not in _STOP}
+    candidates = []
+    for hit in matches:
+        if hit["kind"] != "finding" or hit["state"] != "decision":
+            continue
+        key = hit["id"]
+        f = project["findings"][key]
+        explicit = clean(query) in (key, f"{hit['project']}/{key}", f.get("method"))
+        content = _join(f["title"], f["fact"], f["meaning"], f.get("method"), *f.get("tags", ()))
+        shared = terms.intersection(_root(t) for t in _tokens(content))
+        if not explicit and (len(shared) < min(2, len(terms)) or not shared or 2 * len(shared) < len(terms)):
+            continue
+        priority = (explicit, len(shared), f["date"], project["origins"][key]["seq"])
+        candidates.append((priority, hit))
+    return [hit for _, hit in sorted(candidates, key=lambda pair: pair[0], reverse=True)]
+
+
 def _card(pid, p, key, origin):
     """Return the existing find fields, a concise overview, and searchable fields."""
     kind = origin["kind"]

@@ -5,29 +5,64 @@ import sqlite3
 import sys
 import tempfile
 
-from .journal import open_lab, write_new
+from .journal import PROJECT_FORMAT, header, open_lab, transaction, write_new
 from .model import digest, require, strict_json
 from . import projection as pages
 
 MARKER = ".layout.json"
-VERSION = 1
+VERSION = 2
 # Each supported predecessor must be explicitly reviewed for a lossless rebuild.
-SUPPORTED = {0}
+SUPPORTED = {0, 1}
 
 
-def current(folder):
+def layout(folder):
     marker = folder / MARKER
     for manifest in folder.glob(".navigation-*.json"):
         require(manifest.name in (pages.INVENTORY, pages.PENDING),
                 "Неизвестная версия навигации. Сначала проверьте совместимость движка.")
     if not pages._safe(marker):
-        return False
+        return None
     record = strict_json(marker.read_text("utf8"))
     require(isinstance(record, dict) and set(record) == {"layout"} and
             type(record["layout"]) is int and record["layout"] in SUPPORTED | {VERSION},
             "Неизвестная версия структуры. Автообновление остановлено. Сверьте версию движка.")
-    return (record["layout"] == VERSION and pages._safe(folder / pages.INVENTORY)
+    return record["layout"]
+
+
+def current(folder):
+    return (layout(folder) == VERSION and pages._safe(folder / pages.INVENTORY)
             and not pages._safe(folder / pages.PENDING))
+
+
+def ready(folder, journal):
+    return current(folder) and journal.storage == PROJECT_FORMAT
+
+
+def guard(folder, journal):
+    """Recheck after acquiring the writer lock, including both legs of run."""
+    require(ready(folder, journal), "Версия изменилась. Остановите запись и снова выполните guide.")
+    require(pages._inventory(folder / pages.INVENTORY, journal.choose(None)),
+            "Нет перечня страниц. Повторите вход через guide.")
+
+
+def idle(journal, key):
+    busy = [k for k, trial in journal.projects[key]["plans"].items() if trial["state"] == "running"]
+    require(not busy, "Обновление отложено. Дождитесь завершения run и повторите вход: " + ", ".join(busy))
+
+
+def entry_status(folder, journal, key):
+    info = dict(layout=None, required=VERSION, storage=journal.storage, ready=False, index="unknown")
+    try:
+        info["layout"] = layout(folder)
+        manifest = pages._inventory(folder / pages.INVENTORY, key)
+        info["ready"] = ready(folder, journal)
+        info["index"] = ("pending" if pages._safe(folder / pages.PENDING) else
+                         "missing" if not manifest else
+                         "aligned" if manifest["head"] == journal.top else "behind")
+    except (ValueError, OSError, RecursionError):
+        # Explicit read-only entry can still inspect compatible event data.
+        info["ready"] = False
+    return info
 
 
 def mark(folder):
@@ -108,18 +143,39 @@ def protect_map(folder, db, journal, key):
         print("Карта и база имеют разную историю. Сверьте сохранённые страницы.", file=sys.stderr)
 
 
-def ensure(folder, db, *, manual=False):
-    if current(folder) and not manual:
-        return
+def rebuild(folder, journal, key):
+    """Caller holds the writer lock and has already verified a backup."""
+    pages.refresh(folder, journal, key)
+    count = pages.refresh(folder, journal, key, check=True)
+    journal.protect_project()
+    mark(folder)
+    return count
+
+
+def ensure(folder, db, *, manual=False, entry=False):
+    # Check both markers. A crash can leave the files ahead of a rolled-back
+    # SQLite transaction. Never infer writer compatibility from the files alone.
+    if not manual and current(folder):
+        with transaction(db) as conn:
+            storage, _, top = header(conn)
+            if storage == PROJECT_FORMAT:
+                if not entry:
+                    return
+                inventory = strict_json((folder / pages.INVENTORY).read_text("utf8"))
+                if isinstance(inventory, dict) and inventory.get("head") == top:
+                    return
     with open_lab(db, write=True) as journal:
         # Another client may have finished while we waited for the writer.
-        if current(folder) and not manual:
-            return
         require(len(journal.projects) == 1, "Нужен журнал одного проекта")
         key = journal.choose(None)
+        if ready(folder, journal) and not manual:
+            if entry and pages._inventory(folder / pages.INVENTORY, key)["head"] != journal.top:
+                protect_map(folder, db, journal, key)
+                pages.refresh(folder, journal, key)
+                pages.refresh(folder, journal, key, check=True)
+            return
+        idle(journal, key)
         snapshot(folder, db, journal, key)
-        pages.refresh(folder, journal, key)
-        pages.refresh(folder, journal, key, check=True)
-        mark(folder)
+        rebuild(folder, journal, key)
         print(f"Навигация v{VERSION} · {key} · событий {len(journal.history)} · {journal.top}",
               file=sys.stderr)

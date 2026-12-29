@@ -63,10 +63,18 @@ def predict(lab, project, queries, dense=None):
             t = perf_counter()
             for q in queries:
                 matches = (search.find(lab, [project], q, 20) if mode == "classic"
-                           else index.search(q, limit=20, mode="fts" if mode == "fts" else "ranked",
+                           else index.search(q, limit=max(len(records), 20), mode="fts" if mode == "fts" else "ranked",
                                              proximity=mode == "ranked"))
-                ids = [r["id"] for r in matches]
-                results.append(dict(ids=ids, classic_chars=len(baseline_text(matches[:5]))))
+                ids = [r["id"] for r in matches[:20]]
+                if mode == "classic":
+                    chars = len(baseline_text(matches[:5]))
+                elif mode in ("ranked", "fts"):
+                    engine = mode if index.has_fts else "lexical"
+                    chars = len(navigation.search_view(lab.projects[project], project, lab.top, q,
+                                                       matches, 5, engine, mode)[1])
+                else:
+                    chars = len(compact_text([records[k] for k in ids[:5]]))
+                results.append(dict(ids=ids, chars=chars))
             times[mode] = perf_counter() - t
             raw[mode] = results
         if dense is not None:
@@ -82,8 +90,7 @@ def predict(lab, project, queries, dense=None):
             for g in groups:
                 ids = g["ids"][:5]
                 require(len(ids) == len(set(ids)) and set(ids) <= records.keys(), "Bad result")
-                length = (g["classic_chars"] if name == "classic"
-                          else len(compact_text([records[k] for k in ids])))
+                length = g["chars"] if "chars" in g else len(compact_text([records[k] for k in ids]))
                 preds[name].append(dict(ids=ids, chars=length))
     query_sha = hashlib.sha256(json.dumps(queries, ensure_ascii=False).encode()).hexdigest()
     return dict(head=lab.top, query_sha=query_sha, docs=len(docs), times=times, rankings=preds,
