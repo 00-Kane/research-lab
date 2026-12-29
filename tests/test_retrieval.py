@@ -35,6 +35,24 @@ class RetrievalTest(unittest.TestCase):
                       evidence="Проверочный маркер"))
         self.add(example("conclusion"))
 
+    def test_phrase_selects_representative_before_duplicate_penalty(self):
+        for n, entries in enumerate((
+            (("specific", "чтение данных счетчика проверка ошибка"), ("other", "проверка данных чтение счетчика ошибка")),
+            (("other", "проверка данных чтение счетчика ошибка"), ("specific", "чтение данных счетчика проверка ошибка")),
+        )):
+            method = f"method-{n}"
+            for key, title in entries:
+                self.finding(f"{key}-{n}", title, method=method, outcome="positive")
+            self.finding(f"failed-{n}", "чтение данных счетчика проверка ошибка",
+                         method=method, outcome="negative")
+            with Index(self, ["demo"]) as index:
+                rows = index.search("чтение данных ошибка проверка счетчика", topic=method)
+                ids = [r["id"] for r in rows]
+                self.assertLess(ids.index(f"specific-{n}"), ids.index(f"other-{n}"))
+                self.assertIn(f"failed-{n}", ids[:2])
+                self.assertEqual(index.search(f"other-{n}")[0]["id"], f"other-{n}")
+                self.assertEqual(len(index.search(method, topic=method)), 3)
+
     def test_snapshot_and_shape(self):
         self.trial()
         before = deepcopy(self.projects)

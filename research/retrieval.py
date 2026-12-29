@@ -288,7 +288,6 @@ class Index:
         ranked.sort(key=lambda row: (-row[0], -row[1], row[2]["project"], row[2]["id"]))
         results = [r for _, _, r in ranked]
         if mode == "ranked":
-            results = _diverse(results, literal)
             # Prefer the same words next to one another in a short field.
             # Keep exact ID and method bonuses independent of the wording.
             if proximity and (pairs := _phrases(query)):
@@ -299,6 +298,9 @@ class Index:
                     count = max(len(pairs & part) for part in self._phrase_sets[key])
                     item["score"] *= 1 + count / len(pairs)
                 results.sort(key=lambda item: -item["score"])
+            # Decide which result represents a method only after the final
+            # wording score. Otherwise insertion order can suppress the best hit.
+            results = _diverse(results, literal)
         return results[:limit]
 
     @staticmethod

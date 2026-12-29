@@ -158,11 +158,15 @@ def sync(folder, db, project=None, goal=None, *, init=False):
             for f in incoming:
                 safe_finding(f)
             require(len({f["id"] for f in incoming}) == len(incoming), "Дубли ID в knowledge.json")
-        if not journal.projects:
+        new_journal = not journal.projects
+        if new_journal:
             require(init and project, "Для нового проекта укажите init ID и цель")
+            upgrade.protect_map(folder, db, journal, project)
             journal.add(project, "owner", {"kind": "project", "goal": goal or project})
         require(len(journal.projects) == 1, "Ожидается ровно один проект в базе")
         key = journal.choose(project)
+        if not new_journal:
+            upgrade.protect_map(folder, db, journal, key)
         state = journal.projects[key]
         for f in incoming:
             if f["id"] in state["findings"]:
@@ -205,6 +209,7 @@ def main(argv):
     if action == "check-index":
         require(len(argv) == 2 and db.is_file(), "Нужна существующая база и команда check-index")
         with open_lab(db) as journal:
+            require(upgrade.current(folder), "Структура навигации устарела. Выполните sync.")
             count = refresh(folder, journal, journal.choose(None), check=True)
         print(f"OK · страниц {count} · {journal.top}")
         return 0
