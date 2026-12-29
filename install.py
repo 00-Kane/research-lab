@@ -22,6 +22,25 @@ END = "<!-- research-lab:end -->"
 def rule():
     return f"""{BEGIN}
 ## Research Lab
+Use the research-lab skill before difficult design choices, when progress stalls,
+and for experiments, comparisons and significant engineering findings. Read the skill at
+{SKILL.as_posix()}/SKILL.md
+Use this installation's engine: {ROOT.as_posix()}/project.py
+Keep data in .research/ in the actual project repository. On first use, import
+recent verified findings with sources. Start with guide and show ID --short.
+Before difficult engineering work, when permitted, research existing solutions and
+failure reports via omnisearch in relevant languages. Use approved search if unavailable.
+Save verified links and reusable lessons. Compare methods, data and conditions before
+repeating. Record successes, failures, limits and next steps.
+Skip casual discussion and routine tests without new findings. Never write on
+read-only requests. Follow project privacy rules and respond in the user's language.
+{END}"""
+
+
+def previous_rule():
+    """Exact managed block shipped before navigation support."""
+    return f"""{BEGIN}
+## Research Lab
 Use the research-lab skill by default for agreed experiment plans, hypothesis tests,
 comparisons and significant engineering findings. Read the skill at
 {SKILL.as_posix()}/SKILL.md
@@ -81,11 +100,13 @@ def edit(path, remove):
     nl = "\r\n" if "\r\n" in text else "\n"
     block = rule().replace("\n", nl)
     if BEGIN in text or END in text:
-        if text.count(BEGIN) != 1 or text.count(END) != 1 or block not in text:
+        known = (block, previous_rule().replace("\n", nl))
+        installed = next((version for version in known if version in text), None)
+        if text.count(BEGIN) != 1 or text.count(END) != 1 or installed is None:
             raise ValueError(f"Edited block or another installation in {path}. Review it manually.")
         if not remove:
-            return old, old
-        left, right = text.split(block)
+            return old, text.replace(installed, block).encode("utf8")
+        left, right = text.split(installed)
         return old, (left.removesuffix(nl * 2) + right.removeprefix(nl)).encode("utf8")
     if remove:
         return old, old
@@ -126,7 +147,7 @@ def configure(home, clients, *, remove=False, dry=False):
     for path in sorted(links):
         print("Unlink" if remove else "Link", path)
     for path in edits:
-        print("Remove rule" if remove else "Add rule", path)
+        print("Remove rule" if remove else "Install or update rule", path)
     if not links and not edits:
         print("No changes.")
         return

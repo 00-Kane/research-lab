@@ -57,6 +57,13 @@ def parser():
     run.add_argument("--timeout", type=int, default=60)
     show = sub.add_parser("show", help="карточка по ID с зависимостями и историей")
     show.add_argument("id")
+    show.add_argument("--short", action="store_true", help="вывод, риски и ссылки без лога")
+    guide = sub.add_parser("guide", help="короткий вход или поиск по теме в одном проекте")
+    guide.add_argument("query", nargs="?", help="без запроса показать открытые вопросы")
+    guide.add_argument("--limit", type=int, default=5, help="число ответов от 1 до 20")
+    guide.add_argument("--mode", choices=("ranked", "fts"), default="ranked")
+    guide.add_argument("--topic", help="тег, область или метод")
+    guide.add_argument("--kind", choices=("finding", "lesson", "source", "idea", "plan"))
     for cmd, label in (("scan", "поиск в локальных текстах и коде"), ("find", "поиск в журнале"),
                        ("brief", "передача дел в следующую сессию"), ("log", "последние действия проекта")):
         p = sub.add_parser(cmd, help=label)
@@ -207,6 +214,9 @@ def read(args, lab):
                 lines[i] += " · близкий термин"
         return matches, "\n".join(lines) or "Совпадений нет"
     project = lab.choose(args.project)
+    if cmd == "guide":
+        from research.navigation import guide
+        return guide(lab, project, args.query, args.limit, mode=args.mode, kind=args.kind, topic=args.topic)
     if cmd == "brief":
         text = brief(lab, project, args.limit, args.db)
         return {"project": project, "brief": text}, text
@@ -215,6 +225,9 @@ def read(args, lab):
         return visible(events), "\n".join(f"#{e['seq']} {e['at']} {e['actor']} {e['record']['kind']} "
                                          f"{e['record'].get('plan', e['record'].get('id', ''))}" for e in events)
     if cmd == "show":
+        if args.short:
+            from research.navigation import preview
+            return preview(lab, project, args.id)
         return detail(lab, project, args.id), None
     if cmd == "report":
         path = args.out or args.db.parent / f"report-{project}.html"

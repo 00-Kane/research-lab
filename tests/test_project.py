@@ -99,6 +99,43 @@ class ProjectTest(unittest.TestCase):
             self.add(plan)
         self.add(dict(plan, difference="После older меняем словарь"))
 
+    def test_standalone_without_repository(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            with self.assertRaises(Invalid):
+                project.main([name, "init", "local", "Цель"])
+            with redirect_stdout(io.StringIO()):
+                for args in (["init", "--standalone", "local", "Цель"], ["init"],
+                             ["sync"], ["verify"], ["report"], ["brief"]):
+                    self.assertEqual(project.main([name, *args]), 0)
+            self.assertFalse((root / ".git").exists())
+            self.assertTrue((root / ".research/report-local.html").is_file())
+
+    def test_ignored_standalone_project_keeps_journal(self):
+        sub = self.root / "ignored"
+        sub.mkdir()
+        (self.root / ".gitignore").write_text("/ignored/\n", encoding="utf8")
+        with redirect_stdout(io.StringIO()):
+            project.main([str(sub), "init", "--standalone", "demo", "Цель"])
+            project.main([str(sub), "verify"])
+        self.assertFalse((sub / ".git").exists())
+        self.assertFalse(self.folder.exists())
+        # A tracked file rules out an independent folder, even under an ignore rule.
+        (sub / "code").write_text("tracked")
+        subprocess.run(["git", "-C", str(self.root), "add", "-f", "ignored/code"], check=True)
+        with self.assertRaises(Invalid):
+            project.paths(sub, standalone=True)
+
+    def test_standalone_cannot_split_repository_or_journal(self):
+        self.cli("init", "demo", "Тест")
+        sub = self.root / "src"
+        sub.mkdir()
+        for target in (sub, self.folder, self.root / ".git", Path(project.__file__).parent):
+            with self.assertRaises(Invalid):
+                project.paths(target, standalone=True)
+        self.assertFalse((sub / ".research").exists())
+        self.assertFalse((self.folder / ".research").exists())
+
     def test_unknown_folder(self):
         self.folder.mkdir()
         (self.folder / "notes.md").write_text("existing")

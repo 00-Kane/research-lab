@@ -45,6 +45,30 @@ class Installation(unittest.TestCase):
         self.assertFalse(self.claude.exists())
         self.assertTrue((install.SKILL / "SKILL.md").exists())
 
+    def test_previous_release_upgrade(self):
+        self.config.parent.mkdir()
+        prefix = "\ufeff# Мои инструкции\r\n\r\n"
+        older = install.previous_rule().replace("\n", "\r\n")
+        original = (prefix + older + "\r\n").encode()
+        self.config.write_bytes(original)
+        self.configure(["codex"], dry=True)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.configure(["codex"])
+        expected = prefix + install.rule().replace("\n", "\r\n") + "\r\n"
+        self.assertEqual(self.config.read_bytes(), expected.encode())
+        self.configure(["codex"])
+        backups = list(self.home.glob(".research-lab/install-backups/*/*"))
+        self.assertEqual([f.read_bytes() for f in backups], [original])
+
+    def test_previous_release_with_user_changes(self):
+        self.config.parent.mkdir()
+        edited = install.previous_rule().replace("recent verified", "selected").encode()
+        self.config.write_bytes(edited)
+        with self.assertRaises(ValueError):
+            self.configure(["codex"])
+        self.assertEqual(self.config.read_bytes(), edited)
+        self.assertFalse(self.common.exists())
+
     def test_foreign_skill_blocks_every_edit(self):
         self.claude.mkdir(parents=True)
         with self.assertRaises(ValueError):

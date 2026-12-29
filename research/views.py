@@ -167,7 +167,8 @@ def brief(lab, project, limit=5, db=None):
         out.append("Дальше — изучите источники и запишите идею с условием опровержения.")
     db_option = f' --db "{db}"' if db else ""
     command = f"python lab.py{db_option} -p {project}"
-    if db and Path(db).parent.name == ".research":
+    if (db and Path(db).parent.name == ".research" and
+            Path(db).resolve().parent.parent != Path(__file__).resolve().parents[1]):
         launcher = Path(__file__).resolve().parents[1] / "project.py"
         command = f'python "{launcher}" "{Path(db).parent.parent}"'
     out.extend(["", f"Детали · {command} show ID", f"До нового опыта · {command} find СЛОВА"])

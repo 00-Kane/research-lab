@@ -2,11 +2,19 @@
 
 English · [Русский](README.md) · [MIT](LICENSE)
 
+[Navigation guide and benchmark (Russian)](docs/navigation.md) · Start with `guide`, then `show ID --short`. Run `sync` to rebuild local Markdown cards and `check-index` to check them. Existing journals keep their history.
+
 **Give the next AI session a record of what failed, why it failed, and what would justify trying again.** Research Lab keeps a searchable experiment journal in the Git repository where the work happens. Codex, Claude Code and DeepSeek Harness (DSH) can pick up the same investigation.
 
 Imagine a search engine that treats the Russian letters *е* and *ё* as interchangeable. It finds more documents in a pilot. On harder examples, it confuses *все* (“everyone”) with *всё* (“everything”). When a later session suggests “normalizing spelling,” the journal helps the assistant recover both results before running another test.
 
 [Sample report](docs/example.html) · [Skill](distribution/research-lab/SKILL.md) · [Protocol](docs/protocol.md) · [Test notes](docs/checks.md)
+
+## Upgrade
+
+Run `git pull --ff-only` in the existing checkout. For an installer-managed setup, run `python install.py --dry-run` and then `python install.py` with your original client selection. The installer backs up the previous release’s unchanged rules and preserves manual edits. Start a new session.
+
+The first `guide` on an older project backs up its local journal and builds the new navigation. Use `python project.py "PROJECT_ROOT" update` to force a rebuild or `python project.py "PROJECT_ROOT" --read-only guide` to skip changes. Backups under `.research/backups/` stay local.
 
 ## Install
 
@@ -50,6 +58,8 @@ Open `docs/example.html` locally or run `python demo.py --open`. The demo uses s
 | Dictionary-based rule on a different set | 3/6 | 6/6 | Both the method and the data changed. The cause is still uncertain. |
 
 To start a journal inside an existing project, replace `/path/to/project` with its Git root. Run these commands from the Research Lab checkout.
+
+Keep one journal in the project. Never create a repository just for the journal. For an independent folder outside Git or fully ignored and untracked by its parent repository, use `init --standalone` in the first command. Subsequent commands work unchanged.
 
 ```sh
 python project.py "/path/to/project" init search "Improve search without new false matches"
