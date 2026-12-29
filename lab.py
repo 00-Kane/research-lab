@@ -37,6 +37,7 @@ def parser():
     add.add_argument("--runner", type=Path, help="закрепить версию скрипта в plan")
     add.add_argument("--dry-run", action="store_true", help="проверить без записи")
     add.add_argument("--compact", action="store_true", help="краткое подтверждение и предупреждения")
+    add.add_argument("--ids", action="store_true", help="краткая квитанция со всеми ID в порядке записи")
     add.add_argument("--input", type=Path, action="append", help="сохранить входной файл для --runner, можно повторить")
     for cmd, label in (("claim", "взять план"), ("release", "освободить план"), ("takeover", "перехватить с объяснением"),
                        ("cancel", "отменить свободный или свой план"), ("withdraw", "отозвать вывод или измерение"),
@@ -61,7 +62,7 @@ def parser():
     show.add_argument("id")
     form = show.add_mutually_exclusive_group()
     form.add_argument("--short", action="store_true", help="вывод, риски и ссылки с сокращениями")
-    form.add_argument("--current", action="store_true", help="все поля и связи без истории событий")
+    form.add_argument("--current", action="store_true", help="все поля и связи без повторов из истории")
     guide = sub.add_parser("guide", help="короткий вход или поиск по теме в одном проекте")
     guide.add_argument("query", nargs="?", help="без запроса показать открытые вопросы")
     guide.add_argument("--limit", type=int, default=5, help="число ответов от 1 до 20")
@@ -129,9 +130,11 @@ def record_batch(args):
     by = actor(args)
     rows = records(args)
     preview = getattr(args, "dry_run", False)
-    compact = getattr(args, "compact", False)
+    ids = getattr(args, "ids", False)
+    compact = getattr(args, "compact", False) or ids
     version = fingerprint()
-    with open_lab(args.db, write=True, preview=preview, guard=getattr(args, "guard", None)) as lab:
+    with open_lab(args.db, write=True, preview=preview, guard=getattr(args, "guard", None),
+                  after_commit=getattr(args, "after_commit", None)) as lab:
         project = lab.choose(args.project)
         p = lab.projects[project]
         before = len(lab.history)
@@ -143,7 +146,12 @@ def record_batch(args):
                 t = p["plans"].get(r["plan"])
                 require(t and t.get("lease", before + 1) <= before,
                         "Сначала сохраните план и возьмите его через claim отдельной командой")
-            seq = lab.add(project, by, r)
+            try:
+                seq = lab.add(project, by, r)
+            except Invalid as exc:
+                if kind == "plan" and len(rows) > 1:
+                    raise Invalid(f"Запись {len(added) + 1} пакета, план {r['id']}. {exc}") from exc
+                raise
             key = r.get("id", r.get("plan"))
             item = {"seq": seq, "kind": kind, "id": key, "similar": similar}
             if kind == "plan" and needs_other_actor(r, p, by):
@@ -165,6 +173,10 @@ def record_batch(args):
         if len(added) == 1:
             result["id"] = added[0]["id"]
             lines[0] += f" · {result['id']}"
+        if ids:
+            result["ids"] = [row["id"] for row in added]
+            if len(added) > 1:
+                lines.append("ID · " + ", ".join(result["ids"]))
         for row in added:
             if row["similar"]:
                 warnings.append(f"{row['id']} · близкие записи: " + ", ".join(row["similar"]))
@@ -291,7 +303,7 @@ def dispatch(args):
                                        f"совпадений в файлах {data['matching']}"])
     if cmd == "run":
         trial = run_local(args.db, args.project, actor(args), args.plan, args.script, args.timeout,
-                          guard=getattr(args, "guard", None))
+                          guard=getattr(args, "guard", None), after_commit=getattr(args, "after_commit", None))
         status = trial["observation"]["status"]
         return {"status": status, "verdict": trial["verdict"], "comparison": comparison(trial),
                 "evidence": trial["observation"]["evidence"]}, (

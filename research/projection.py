@@ -129,7 +129,7 @@ def refresh(base, journal, project, *, check=False, preview=False):
         if old == new:
             continue
         require(old is None or (old.endswith(STAMP) and any(observed[key] == group.get(key) for group in allowed)),
-                f"Ручные изменения сохранены в {path}. Вынесите их из созданных страниц перед sync.")
+                f"Ручные изменения сохранены в {path}. Вынесите их из созданных страниц перед обновлением.")
         changes.append((key, old, new))
     if check or preview:
         aligned = not changes and existing == expected and not pending.exists()

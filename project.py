@@ -217,6 +217,61 @@ def finish(folder, db):
     return dict(project=key, pages=pages, report=str(path), **verified)
 
 
+def service_options(tokens):
+    """Explain misplaced author options without treating an ID like 'sync' as a command."""
+    names = {"init", "sync", "check-index", "finish", "update"}
+    author = False
+    command = None
+    it = iter(tokens)
+    for token in it:
+        if token in ("-a", "--actor") or token.startswith(("--actor=", "-a")):
+            author = True
+            if token in ("-a", "--actor"):
+                next(it, None)
+        elif token in ("-p", "--project"):
+            next(it, None)
+        elif token == "--json" or token.startswith(("--project=", "-p")):
+            continue
+        elif command is None:
+            if token not in names:
+                return
+            command = token
+    if command and author:
+        raise ValueError(f"Команда {command} не принимает -a/--actor. Уберите имя автора. "
+                         f"Пример — project.py КОРЕНЬ {command}")
+
+
+def read_card(args, folder, db, entry, repair_error=None):
+    with open_lab(db, guard=getattr(args, "guard", None)) as journal:
+        data, message = lab.read(args, journal)
+        key = journal.choose(args.project)
+        info = upgrade.entry_status(folder, journal, key)
+        index = {"aligned": "сверен с историей", "behind": "отстал от истории",
+                 "missing": "отсутствует", "pending": "перестройка прервана", "unknown": "не проверен"}
+        if entry:
+            data["compatibility"] = info
+            status = "совместима" if info["ready"] else "требует проверки"
+            label = f"v{info['layout']}" if info["layout"] is not None else "без подтверждённой версии"
+            message = (f"Структура {label} · требуется v{upgrade.VERSION} · {status} · "
+                       f"индекс {index[info['index']]}\n" + message)
+        if repair_error or (not entry and (not info["ready"] or info["index"] != "aligned")):
+            issue = index[info["index"]]
+            if not info["ready"] and info["index"] != "pending":
+                issue += ", проверьте версию структуры"
+            warning = f"Индекс Markdown {issue}. Показаны данные журнала. Для обновления выполните guide."
+            if repair_error:
+                warning += f" Причина сбоя — {repair_error}"
+            data.update(compatibility=info, warning=warning)
+            if message is not None:
+                message = warning + "\n" + message
+        elif args.cmd == "show" and args.short:
+            link = card_link(folder, journal, key, args.id)
+            if link:
+                data["card"] = link
+                message += "\nКарточка · " + link
+        return data, message
+
+
 def main(argv):
     require(len(argv) >= 2, "project.py КОРЕНЬ init [ID ЦЕЛЬ] | sync | finish | update | check-index | guide | [параметры] КОМАНДА")
     require(argv[0] != "--root", "Укажите каталог сразу после project.py без --root: project.py КОРЕНЬ guide")
@@ -224,6 +279,7 @@ def main(argv):
     if readonly:
         argv = argv[:1] + argv[2:]
         require(len(argv) > 1 and argv[1] not in ("init", "sync", "update"), "Только чтение")
+    service_options(argv[1:])
     action = argv[1]
     standalone = action == "init" and argv[2:3] == ["--standalone"]
     if standalone:
@@ -265,33 +321,36 @@ def main(argv):
     writing = args.cmd in ("add", "run", "report") or args.cmd in lab.SCHEMA
     require(not readonly or not writing, "Команда требует записи")
     entry = args.cmd == "guide" and args.query is None
+    reading = args.cmd in ("guide", "show")
+    repair_error = None
+    navigation = {}
+
+    def project_saved(journal):
+        nonlocal navigation
+        try:
+            navigation = upgrade.refresh_saved(folder, db, journal)
+        except (OSError, ValueError, sqlite3.Error, RecursionError, OverflowError) as exc:
+            # The events are already durable. Never ask the caller to repeat the batch.
+            warning = ("Данные сохранены. Карту Markdown обновить не удалось. Не повторяйте запись. "
+                       f"Устраните причину и выполните guide. {exc}")
+            navigation = dict(index="pending", warning=warning)
+            print(warning, file=sys.stderr)
+
     if not readonly:
-        if (args.cmd == "guide" or writing) and not getattr(args, "dry_run", False):
-            upgrade.ensure(folder, db, entry=entry)
-            args.guard = partial(upgrade.guard, folder)
+        if (reading or writing) and not getattr(args, "dry_run", False):
+            repair_error = upgrade.ensure(folder, db, entry=reading)
+            args.guard = partial(upgrade.guard, folder, resume=args.cmd == "run" or bool(repair_error))
+            if writing and args.cmd != "report":
+                args.after_commit = project_saved
         else:
             upgrade.layout(folder)
     args.db = db
-    if entry:
-        with open_lab(db, guard=getattr(args, "guard", None)) as journal:
-            data, message = lab.read(args, journal)
-            info = upgrade.entry_status(folder, journal, data["project"])
-            data["compatibility"] = info
-            status = "совместима" if info["ready"] else "требует проверки"
-            label = f"v{info['layout']}" if info["layout"] is not None else "без подтверждённой версии"
-            index = {"aligned": "сверен с историей", "behind": "отстал от истории",
-                     "missing": "отсутствует", "pending": "перестройка прервана", "unknown": "не проверен"}
-            message = (f"Структура {label} · требуется v{upgrade.VERSION} · {status} · "
-                       f"индекс {index[info['index']]}\n" + message)
-    elif args.cmd == "show" and args.short:
-        with open_lab(db) as journal:
-            data, message = lab.read(args, journal)
-            link = card_link(folder, journal, journal.choose(args.project), args.id)
-            if link:
-                data["card"] = link
-                message += "\nКарточка · " + link
+    if reading:
+        data, message = read_card(args, folder, db, entry, repair_error)
     else:
         data, message = lab.dispatch(args)
+    if navigation:
+        data["navigation"] = navigation
     print(json.dumps(data, ensure_ascii=False, indent=2) if args.json or message is None else message)
     return 3 if args.cmd == "run" and data["status"] != "ok" else 0
 

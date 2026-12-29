@@ -27,12 +27,12 @@ def work_copy(script, data, plan):
         yield target, {**plan, "inputs": manifest}
 
 
-def run_local(path, project, actor, key, script, timeout, *, guard=None):
+def run_local(path, project, actor, key, script, timeout, *, guard=None, after_commit=None):
     script = Path(script).resolve()
     require(script.is_file() and script.suffix == ".py", "Нужен локальный скрипт Python (.py)")
     data = script.read_bytes()
     sha = digest(data)
-    with open_lab(path, write=True, guard=guard) as lab:
+    with open_lab(path, write=True, guard=guard, after_commit=after_commit) as lab:
         project = lab.choose(project)
         plan = get_trial(lab.projects[project], key)["plan"]
         lease = lab.add(project, actor, {
@@ -67,7 +67,7 @@ def run_local(path, project, actor, key, script, timeout, *, guard=None):
         record["evidence"] = f"Превышено время {timeout} с"
     except (OSError, ValueError, RecursionError) as e:
         record["evidence"] = f"Сбой проверки. {' '.join(str(e).split())[:1000]}"
-    with open_lab(path, write=True, guard=guard) as lab:
+    with open_lab(path, write=True, guard=guard, after_commit=after_commit) as lab:
         trial = get_trial(lab.projects[project], key)
         if trial["state"] != "running" or trial["lease"] != lease:
             raise Invalid("Во время запуска изменился исполнитель или статус. Устаревший результат не записан")

@@ -16,7 +16,7 @@ Imagine a search engine that treats the Russian letters *е* and *ё* as interch
 
 ## Upgrade
 
-Navigation layout v2 surfaces dated decisions on the first page. Use `guide "topic" --decisions`, then `show ID --current` for full fields without event history. After an update to the journal, `finish` runs sync, index validation, journal verification and reporting in order. Upgrade all clients sharing one folder before rebuilding it. Older engines may reject layout v2.
+Navigation layout v2 surfaces dated decisions on the first page. Use `guide "topic" --decisions`, then `show ID --current` for full fields without event history. Each successful write through `project.py` refreshes the local Markdown map. If that step fails, the events are saved. Resolve the warning and run `guide` without resubmitting the records. At the end of your session, `finish` runs sync, index validation, journal verification and reporting in order. Upgrade all clients sharing one folder before rebuilding it. Older engines may reject layout v2.
 
 Run `git pull --ff-only` in the existing checkout. For an installer-managed setup, run `python install.py --dry-run` and then `python install.py` with your original client selection. The installer backs up the previous release’s unchanged rules and preserves manual edits. Start a new session.
 
@@ -69,13 +69,13 @@ Keep one journal in the project. Never create a repository just for the journal.
 
 ```sh
 python project.py "/path/to/project" init search "Improve search without new false matches"
-python project.py "/path/to/project" brief
-python project.py "/path/to/project" find "normalization"
+python project.py "/path/to/project" guide
+python project.py "/path/to/project" guide "normalization"
 python project.py "/path/to/project" verify
 python project.py "/path/to/project" report
 ```
 
-On subsequent visits, or for a clone that already contains a portable journal, use `init` without an ID or goal. Use `show ID` for details. To record a finding, follow the [JSON example in the skill](distribution/research-lab/SKILL.md). Check a batch with `-a alex add notes.json --dry-run`, repeat without `--dry-run` to save it, then run `sync`, `verify` and `report` separately.
+On subsequent visits, start with `guide`. For a new clone with a portable journal, use `init` without an ID or goal first. Use `show ID --current` for details and `show ID` for history. To record a finding, follow the [JSON example in the skill](distribution/research-lab/SKILL.md). Check a batch with `-a alex add notes.json --dry-run`, repeat without `--dry-run` to save it, then run `finish` without `-a`.
 
 For a standalone journal, `Lab.cmd` on Windows or `python lab.py --help` provides a separate workflow. Its default database is `.lab/lab.sqlite` under the working directory. Use `project.py` for the per-repository workflow described above.
 

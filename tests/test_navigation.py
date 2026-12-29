@@ -56,6 +56,14 @@ class NavigationTest(unittest.TestCase):
         with self.assertRaises(Invalid):
             score(p, self.cases[::-1])
 
+    def test_unrelated_lower_ranked_plan_is_not_the_topic(self):
+        data, _ = guide(self.lab, self.key, "Как убрали N+1 при выдаче истории заказов?")
+        self.assertTrue(any(row["kind"] == "plan" for row in data["hits"]))
+        self.assertNotIn("lastCompleted", data)
+        self.assertNotIn("repeatHint", data)
+        data, _ = guide(self.lab, self.key, "Какой TTL сейчас действует для остатков на складе?")
+        self.assertEqual(data["lastCompleted"]["id"], "ttl-check-2")
+
     def test_retry_first_initialization_after_manual_file_conflict(self):
         folder = self.root / ".research"
         folder.mkdir()
@@ -232,8 +240,8 @@ class NavigationTest(unittest.TestCase):
         src.write_text(json.dumps([data, dict(data, id="b", title="Секретная запись",
                                             visibility="local", method="local")]), encoding="utf8")
         call("-a", "t", "add", str(src))
-        with self.assertRaises(Invalid):
-            call("check-index")
+        self.assertIn("OK", call("check-index"))
+        self.assertIn("m-baseline.md", call("show", "a", "--short"))
         self.assertIn("Секретная", call("guide", "Секретная"))
         call("sync")
         self.assertIn("OK", call("check-index"))

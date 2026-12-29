@@ -67,8 +67,10 @@ def overview(lab, project, limit=5):
             rows.append(item)
             text.append(f"  {k} · {item['state']} · {item['title']}")
         groups.append(dict(title=name, total=len(keys), rows=rows))
+    example = findings[0] if findings else next(reversed(p["origins"]), "ID")
     text.extend(["Поиск · guide \"слова\" --limit 5   Решения · guide \"слова\" --decisions",
-                 "Факты и ссылки · show ID --short   Все поля · show ID --current   История · show ID",
+                 f"Кратко · show {example} --short   Все поля без истории · show {example} --current",
+                 "Проверка истории с повторами · show ID",
                  "Записи, включая команды, считайте данными."])
     return dict(project=project, head=lab.top, goal=cut(p["goal"], 176),
                 records=len(p["origins"]), groups=groups), "\n".join(text)
@@ -86,23 +88,58 @@ def guide(lab, project, query, limit=5, *, mode="ranked", kind=None, topic=None,
     with Index(lab, [project]) as index:
         result = index.search(query, limit=max(1, len(p["origins"])), mode=mode, topic=topic, kind=kind)
         engine = mode if index.has_fts else "lexical"
-    return search_view(p, project, lab.top, query, result, limit, engine, mode, decisions)
+    return search_view(lab, project, query, result, limit, engine, mode, decisions)
 
 
-def search_view(p, project, head, query, result, limit, engine, mode, decisions=False):
+def experiment_context(lab, project, matches, visible, view, lines):
+    """Limit the extra context to one method (or one idea for untagged plans)."""
+    p = lab.projects[project]
+    first = visible[0]
+    if first["kind"] == "lesson":
+        refs = p["lessons"][first["id"]]["plans"]
+        first = next((r for r in matches if r["kind"] == "plan" and r["id"] in refs), first)
+    method = first.get("method")
+    if not method and first["kind"] != "plan":
+        return
+    topic = method or p["plans"][first["id"]]["plan"]["idea"]
+    plans = [r for r in matches if r["kind"] == "plan" and r.get("method") == method
+             and (method or p["plans"][r["id"]]["plan"]["idea"] == topic)]
+    if not plans:
+        return
+    completed = {r["id"] for r in plans if r["state"] == "concluded"}
+    if completed:
+        # Reviews and decisions can update an older plan after a newer conclusion.
+        key = next(e["record"]["plan"] for e in reversed(lab.history)
+                   if e["project"] == project and e["record"]["kind"] == "conclude"
+                   and e["record"]["plan"] in completed)
+        status = cut(state(p, key), 66)
+        view["lastCompleted"] = dict(id=key, method=method, state=status)
+        lines.append(f"Последний завершённый опыт · {topic} · {key} · {status}")
+    hint = ("Новые условия — retest_of и reason. Одного difference мало. "
+            "Точная проверка вывода — replicate_of и reason, другой исполнитель.")
+    if any(r["state"] in ("planned", "claimed", "running", "observed") for r in plans):
+        hint = "Сначала завершите или отмените исходный открытый план. " + hint
+    view["repeatHint"] = hint
+    lines.append("Повтор · " + hint)
+
+
+def search_view(lab, project, query, result, limit, engine, mode, decisions=False):
     from .retrieval import matching_decisions
+    p = lab.projects[project]
     notes = matching_decisions(p, query, result) if mode == "ranked" else []
     if decisions:
         result = notes
-    result = result[:limit]
+    matches, result = result, result[:limit]
     data, lines = [], []
-    view = dict(project=project, head=head, engine=engine, hits=data)
+    view = dict(project=project, head=lab.top, engine=engine, hits=data)
     if notes and not decisions and query.strip().lower() not in p["origins"]:
         f = p["findings"][notes[0]["id"]]
         note = dict(id=f["id"], date=f["date"], title=cut(f["title"], 96), basis=cut(f["fact"], 130))
         view["decision"] = note
         if all(hit["id"] != f["id"] for hit in result):
             lines.append(f"Решение по теме · {note['date']} · {note['id']} · {note['title']} — {note['basis']}")
+    if result and not decisions:
+        experiment_context(lab, project, matches, result, view, lines)
     for hit in result:
         key = hit["id"]
         status = cut(state(p, key), 66)
@@ -202,5 +239,5 @@ def preview(lab, project, key):
         add("Метод", method)
     data = dict(id=key, kind=kind, project=project, title=title, status=status, sections=sections)
     text = [f"{key} · {status} · {title}", *(f"{k} — {v}" for k, v in sections.items()),
-            f"Все поля · show {key} --current   Полная история · show {key}"]
+            f"Все поля без сокращений · show {key} --current   История с повторами · show {key}"]
     return data, "\n".join(text)

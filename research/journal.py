@@ -121,12 +121,16 @@ def transaction(path, *, write=False, create=False, preview=False):
 
 
 @contextmanager
-def open_lab(path, *, write=False, create=False, preview=False, guard=None):
+def open_lab(path, *, write=False, create=False, preview=False, guard=None, after_commit=None):
     with transaction(path, write=write, create=create, preview=preview) as db:
         journal = Journal(db)
+        before = journal.top
         if guard:
             guard(journal)
         yield journal
+    # Never publish a projection for rolled-back or uncommitted events.
+    if after_commit and write and not preview and journal.top != before:
+        after_commit(journal)
 
 
 def write_new(path, content):

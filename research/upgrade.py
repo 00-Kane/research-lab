@@ -5,7 +5,7 @@ import sqlite3
 import sys
 import tempfile
 
-from .journal import PROJECT_FORMAT, header, open_lab, transaction, write_new
+from .journal import Journal, PROJECT_FORMAT, header, open_lab, transaction, write_new
 from .model import digest, require, strict_json
 from . import projection as pages
 
@@ -38,9 +38,14 @@ def ready(folder, journal):
     return current(folder) and journal.storage == PROJECT_FORMAT
 
 
-def guard(folder, journal):
+def guard(folder, journal, *, resume=False):
     """Recheck after acquiring the writer lock, including both legs of run."""
-    require(ready(folder, journal), "Версия изменилась. Остановите запись и снова выполните guide.")
+    # An interrupted Markdown write during 'start' must not strand the runner's
+    # observation. Keep checking both version markers even in that case.
+    compatible = ready(folder, journal) or (
+        resume and journal.storage == PROJECT_FORMAT and layout(folder) == VERSION
+        and pages._safe(folder / pages.PENDING))
+    require(compatible, "Версия изменилась. Остановите запись и снова выполните guide.")
     require(pages._inventory(folder / pages.INVENTORY, journal.choose(None)),
             "Нет перечня страниц. Повторите вход через guide.")
 
@@ -152,7 +157,28 @@ def rebuild(folder, journal, key):
     return count
 
 
+def refresh_saved(folder, db, saved):
+    """Project committed events under a new writer lock, never roll a newer map back."""
+    with transaction(db, write=True) as conn:
+        version, size, head = header(conn)
+        require(version == PROJECT_FORMAT, "Изменилась версия базы")
+        # The common case reuses the validated in-memory snapshot. Its original
+        # connection is closed, so use it only for pure projection operations.
+        if (size, head) == (len(saved.history), saved.top):
+            journal = saved
+        else:
+            journal = Journal(conn)
+            require(size >= len(saved.history) and journal.history[len(saved.history) - 1]["hash"] == saved.top,
+                    "История базы сменилась после записи")
+        guard(folder, journal, resume=True)
+        key = journal.choose(None)
+        protect_map(folder, db, journal, key)
+        count = pages.refresh(folder, journal, key)
+        return dict(index="aligned", head=journal.top, pages=count)
+
+
 def ensure(folder, db, *, manual=False, entry=False):
+    """Propagate migration failures. A compatible reader may report a failed map repair."""
     # Check both markers. A crash can leave the files ahead of a rolled-back
     # SQLite transaction. Never infer writer compatibility from the files alone.
     if not manual and current(folder):
@@ -171,8 +197,11 @@ def ensure(folder, db, *, manual=False, entry=False):
         if ready(folder, journal) and not manual:
             if entry and pages._inventory(folder / pages.INVENTORY, key)["head"] != journal.top:
                 protect_map(folder, db, journal, key)
-                pages.refresh(folder, journal, key)
-                pages.refresh(folder, journal, key, check=True)
+                try:
+                    pages.refresh(folder, journal, key)
+                    pages.refresh(folder, journal, key, check=True)
+                except (OSError, ValueError) as exc:
+                    return str(exc)
             return
         idle(journal, key)
         snapshot(folder, db, journal, key)

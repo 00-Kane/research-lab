@@ -23,7 +23,7 @@ def finding(key, **changes):
     return {**record, **changes}
 
 
-class AuditFixes(unittest.TestCase):
+class ProjectCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -46,6 +46,16 @@ class AuditFixes(unittest.TestCase):
         file.write_text(json.dumps(payload), "utf8")
         return self.data("-a", "owner", "add", str(file), *flags)
 
+    def prepare_plan(self):
+        plan = dict(example("plan"), method="queue")
+        self.add([example("source"), example("idea"), plan])
+        self.cli("-a", "owner", "claim", "p1")
+        self.add([dict(kind="observe", plan="p1", status="ok", baseline=2, candidate=6,
+                       evidence="Тест"), example("conclusion")])
+        return plan
+
+
+class AuditFixes(ProjectCase):
     def test_decision_beyond_top_five_does_not_displace_evidence(self):
         rows = [finding("relevant"), finding("old", date="2025-10-02"),
                 finding("elsewhere", date="2026-01-05", fact="Получен ответ", ref="задержка отчётов"),
@@ -85,14 +95,6 @@ class AuditFixes(unittest.TestCase):
         self.assertNotIn("decision", result)
         self.assertEqual(self.data("guide", "queue", "--decisions")["hits"], [])
         self.assertIn("Отозван", self.cli("guide", "queue"))
-
-    def prepare_plan(self):
-        plan = dict(example("plan"), method="queue")
-        self.add([example("source"), example("idea"), plan])
-        self.cli("-a", "owner", "claim", "p1")
-        self.add([dict(kind="observe", plan="p1", status="ok", baseline=2, candidate=6,
-                       evidence="Тест"), example("conclusion")])
-        return plan
 
     def test_replication_diagnostics_and_handoff(self):
         plan = self.prepare_plan()

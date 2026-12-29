@@ -70,7 +70,7 @@ def predict(lab, project, queries, dense=None):
                     chars = len(baseline_text(matches[:5]))
                 elif mode in ("ranked", "fts"):
                     engine = mode if index.has_fts else "lexical"
-                    chars = len(navigation.search_view(lab.projects[project], project, lab.top, q,
+                    chars = len(navigation.search_view(lab, project, q,
                                                        matches, 5, engine, mode)[1])
                 else:
                     chars = len(compact_text([records[k] for k in ids[:5]]))

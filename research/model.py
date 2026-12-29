@@ -242,8 +242,9 @@ def check_new_entry(project, r):
     if r.get("method"):
         for item in reversed(project["findings"].values()):
             if item.get("method") == r["method"] and item["outcome"] in ("negative", "failed"):
-                raise Invalid(f"Перед повтором изучите show {item['id']}. "
-                              "Опишите, что изменилось, в difference.")
+                raise Invalid(f"Перед повтором изучите show {item['id']} --current. "
+                              "Для изменённых условий прежнего плана укажите retest_of и reason. "
+                              "Для самостоятельной гипотезы опишите отличие в difference.")
     # Даже при новой формулировке обычно сохраняются набор и параметры измерения.
     for key, trial in reversed(project["plans"].items()):
         if trial["state"] != "concluded":
@@ -286,9 +287,14 @@ def check_plan(r, project):
     require(key[0] != key[1], "Одинаковые база и кандидат")
     plans = project["plans"]
     exact = [k for k, v in plans.items() if signatures(v["plan"]) == key]
-    similar = [k for k, v in plans.items() if v["plan"]["idea"] == r["idea"]
-               or signatures(v["plan"])[:2] == key[:2]
-               or ("method" in r and r["method"] == v["plan"].get("method"))]
+    similar = {}
+    for k, trial in plans.items():
+        other = trial["plan"]
+        shared = [name for name in ("idea", "method") if name in r and r[name] == other.get(name)]
+        if signatures(other)[:2] == key[:2]:
+            shared.append("baseline + candidate")
+        if shared:
+            similar[k] = ", ".join(shared)
     repeat = r.get("retest_of") or r.get("replicate_of")
     require(not ("retest_of" in r and "replicate_of" in r), "Выберите только один вид повтора")
     require(bool(repeat) == ("reason" in r), "Укажите родителя и причину повтора reason вместе")
@@ -316,10 +322,13 @@ def check_plan(r, project):
             require(not any(plans[k]["state"] in ("planned", "claimed", "running", "observed") for k in exact),
                     "Уже есть открытая репликация")
         else:
-            require(repeat in similar, "Повтор должен продолжать ту же идею или пару решений")
+            require(repeat in similar, "Повтор должен продолжать ту же идею, метод или пару решений")
     elif similar:
-        raise Invalid(f"Такую идею, метод или пару проверяли в {', '.join(similar)}. "
-                      "Укажите retest_of и reason. Поля difference для связанного плана недостаточно.")
+        matches = ", ".join(f"{k} ({fields})" for k, fields in similar.items())
+        raise Invalid(f"Связанные планы и совпавшие поля — {matches}. "
+                      "Сначала завершите или отмените открытый опыт. Для изменённых условий укажите "
+                      "retest_of и reason. Одного difference недостаточно. Самостоятельная гипотеза "
+                      "предполагает иную идею, иной метод и иную пару решений. Объясните отличие в difference.")
 
 
 def source_record(projects, project, ref):
